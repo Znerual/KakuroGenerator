@@ -37,6 +37,7 @@ class User(Base):
 
     verification_code = Column(String, nullable=True)
     verification_code_expires_at = Column(DateTime, nullable=True)
+    verification_attempts = Column(Integer, default=0)
     
     # Profile
     full_name = Column(String, nullable=True)

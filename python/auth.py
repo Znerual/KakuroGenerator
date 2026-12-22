@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from .database import get_db
 from .models import User
 import kakuro.config as config
-import random
+import secrets
 import string
 import logging
 
@@ -40,7 +40,7 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
 def generate_verification_code(length: int = 6) -> str:
     """Generate a numeric verification code."""
-    return ''.join(random.choices(string.digits, k=length))
+    return ''.join(secrets.choice(string.digits) for _ in range(length))
 
 def create_access_token(user_id: str, session_id: Optional[str] = None, expires_delta: Optional[timedelta] = None) -> str:
     """

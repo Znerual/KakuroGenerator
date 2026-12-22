@@ -20,6 +20,7 @@ import logging
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict
 from slowapi import _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
 
 class BookSettings(BaseModel):
     difficulty: str = "medium"
@@ -76,7 +77,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.state.limiter = limiter
-app.add_exception_handler(429, _rate_limit_exceeded_handler)
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
@@ -199,6 +200,12 @@ def startup_event():
             if "is_admin" not in columns:
                 logger.info("Migrating database: Adding is_admin to users table")
                 conn.execute(text("ALTER TABLE users ADD COLUMN is_admin BOOLEAN DEFAULT 0"))
+
+        if "users" in table_names:
+            columns = [c["name"] for c in inspector.get_columns("users")]
+            if "verification_attempts" not in columns:
+                logger.info("Migrating database: Adding verification_attempts to users table")
+                conn.execute(text("ALTER TABLE users ADD COLUMN verification_attempts INTEGER DEFAULT 0"))
 
         if "puzzle_interactions" in table_names:
             columns = [c["name"] for c in inspector.get_columns("puzzle_interactions")]

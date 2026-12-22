@@ -7,9 +7,11 @@ from fastapi import APIRouter, Depends, HTTPException, status, Request, Backgrou
 from fastapi.responses import RedirectResponse
 from slowapi import Limiter
 from slowapi.util import get_remote_address
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, EmailStr
 from typing import Optional
+import secrets
 import uuid
 from datetime import datetime, timezone, timedelta
 
@@ -45,6 +47,9 @@ import python.config as config
 router = APIRouter(prefix="/auth", tags=["authentication"])
 
 limiter = Limiter(key_func=get_remote_address)
+
+# Wrong guesses allowed per 6-digit verification code
+MAX_VERIFICATION_ATTEMPTS = 5
 
 
 # Request/Response Models
@@ -295,47 +300,56 @@ async def verify_email(
     """
     Verify user's email address using the 6-digit code.
     """
-    # 1. Find user by email
+    # 1. Find user by email. Unknown, already verified and code-less accounts get the
+    #    same answer as a wrong code; a verified account never receives tokens here.
+    invalid_code = HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="Invalid verification code"
+    )
     user = db.query(User).filter(User.email == request_data.email).first()
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="User not found"
-        )
-    
-    # 2. Check if already verified
-    if user.email_verified:
-        # If already verified, we can just log them in again
-        pass 
-    else:
-        # 3. Validate Code
-        if not user.verification_code or user.verification_code != request_data.code:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid verification code"
-            )
-        
-        # 4. Check Expiration
-        now = datetime.now(timezone.utc)
-        expires_at = user.verification_code_expires_at
-        if expires_at and expires_at.tzinfo is None:
-            expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if not user or user.email_verified or not user.verification_code:
+        raise invalid_code
 
-        if expires_at and expires_at < now:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Verification code has expired. Please request a new one."
-            )
-        
-        # 5. Success - Mark verified and clear code
-        user.email_verified = True
-        user.verification_code = None
-        user.verification_code_expires_at = None
-        
-        # Send welcome email
-        if config.is_resend_configured():
-            background_tasks.add_task(send_welcome_email, user.email, user.full_name or user.username)
-        
+    # 2. Count the attempt before comparing, so parallel guesses cannot exceed the limit
+    db.query(User).filter(User.id == user.id).update(
+        {User.verification_attempts: func.coalesce(User.verification_attempts, 0) + 1},
+        synchronize_session=False
+    )
+    db.commit()
+    db.refresh(user)
+    if user.verification_attempts > MAX_VERIFICATION_ATTEMPTS:
+        log_auth_attempt(db, user.email, "EMAIL_VERIFICATION", "LOCKED", request, user_id=user.id)
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many wrong attempts. Please request a new code."
+        )
+
+    # 3. Validate Code (constant-time comparison)
+    if not secrets.compare_digest(user.verification_code.encode(), request_data.code.encode()):
+        raise invalid_code
+
+    # 4. Check Expiration
+    now = datetime.now(timezone.utc)
+    expires_at = user.verification_code_expires_at
+    if expires_at and expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+
+    if expires_at and expires_at < now:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Verification code has expired. Please request a new one."
+        )
+
+    # 5. Success - Mark verified and clear code
+    user.email_verified = True
+    user.verification_code = None
+    user.verification_code_expires_at = None
+    user.verification_attempts = 0
+
+    # Send welcome email
+    if config.is_resend_configured():
+        background_tasks.add_task(send_welcome_email, user.email, user.full_name or user.username)
+
     # 6. Auto-Login Logic (Create Session)
     user.last_login = datetime.now(timezone.utc)
     
