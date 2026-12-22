@@ -1138,13 +1138,13 @@ async function renderLibrary() {
                 card.className = 'puzzle-card';
 
                 // Render thumbnail
-                let thumbnailHtml = `<div class="puzzle-thumbnail" style="grid-template-columns: repeat(${p.width}, 1fr)">`;
+                let thumbnailHtml = `<div class="puzzle-thumbnail" style="grid-template-columns: repeat(${parseInt(p.width, 10) || 0}, 1fr)">`;
                 const gridToShow = p.userGrid || p.grid;
                 if (gridToShow) {
                     gridToShow.forEach(row => {
                         row.forEach(cell => {
                             const typeClass = cell.type === 'BLOCK' ? 'block' : 'white';
-                            const val = cell.userValue || '';
+                            const val = escapeHtml(cell.userValue);
                             thumbnailHtml += `<div class="mini-cell ${typeClass}">${val}</div>`;
                         });
                     });
@@ -1155,11 +1155,12 @@ async function renderLibrary() {
                     ${thumbnailHtml}
                     <div class="puzzle-info">
                         <h3>${escapeHtml(p.difficulty.replace('_', ' ').toUpperCase())}</h3>
-                        <p>${p.width}x${p.height}</p>
+                        <p>${escapeHtml(p.width)}x${escapeHtml(p.height)}</p>
                         <p>${new Date(p.timestamp).toLocaleString()}</p>
                     </div>
-                    <button class="delete-btn" onclick="deletePuzzle(event, '${escapeHtml(p.id)}')">&times;</button>
+                    <button class="delete-btn">&times;</button>
                 `;
+                card.querySelector('.delete-btn').addEventListener('click', (e) => deletePuzzle(e, p.id));
                 card.addEventListener('click', () => loadSavedPuzzle(p.id));
                 libraryList.appendChild(card);
             });
@@ -1658,10 +1659,10 @@ function createGridCell(cellData, r, c) {
         el.classList.add('block');
         let content = `<div class="clue-container"><div class="diagonal-line"></div>`;
         if (cellData.clue_h !== null && cellData.clue_h !== undefined) {
-            content += `<div class="clue-h">${cellData.clue_h}</div>`;
+            content += `<div class="clue-h">${escapeHtml(cellData.clue_h)}</div>`;
         }
         if (cellData.clue_v !== null && cellData.clue_v !== undefined) {
-            content += `<div class="clue-v">${cellData.clue_v}</div>`;
+            content += `<div class="clue-v">${escapeHtml(cellData.clue_v)}</div>`;
         }
         content += `</div>`;
         el.innerHTML = content;
@@ -2251,17 +2252,10 @@ function initAuth() {
     state.accessToken = localStorage.getItem('kakuro-access-token');
     state.refreshToken = localStorage.getItem('kakuro-refresh-token');
 
-    // Check for tokens in URL (from OAuth callback)
     const urlParams = new URLSearchParams(window.location.search);
-    const accessToken = urlParams.get('access_token');
-    const refreshToken = urlParams.get('refresh_token');
     const resetToken = urlParams.get('reset_token');
 
-    if (accessToken && refreshToken) {
-        setTokens(accessToken, refreshToken);
-        // Clear URL params
-        window.history.replaceState({}, document.title, window.location.pathname);
-    } else if (resetToken) {
+    if (resetToken) {
         // Clear URL params
         window.history.replaceState({}, document.title, window.location.pathname);
         // Store token in global state if needed or just open modal
@@ -3368,16 +3362,16 @@ function renderLeaderboard() {
             tr.classList.add('current-user');
         }
 
-        const avatar = entry.avatar ? `<img src="${entry.avatar}" class="leaderboard-avatar">` : `<span class="leaderboard-avatar">👤</span>`;
+        const avatar = entry.avatar ? `<img src="${escapeHtml(entry.avatar)}" class="leaderboard-avatar">` : `<span class="leaderboard-avatar">👤</span>`;
 
         tr.innerHTML = `
             <td class="rank-cell">#${index + 1}</td>
             <td class="user-cell">
                 ${avatar}
-                <span>${entry.username}</span>
+                <span>${escapeHtml(entry.username)}</span>
             </td>
-            <td>${entry.solved}</td>
-            <td class="score-cell">${entry.score}</td>
+            <td>${escapeHtml(entry.solved)}</td>
+            <td class="score-cell">${escapeHtml(entry.score)}</td>
         `;
         body.appendChild(tr);
     });

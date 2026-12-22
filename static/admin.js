@@ -237,7 +237,7 @@ function updatePerformanceView(data) {
     const tbody = document.querySelector('#performanceTable tbody');
     tbody.innerHTML = data.requests.map(r => `
         <tr>
-            <td>${r.path}</td>
+            <td>${escapeHtml(r.path)}</td>
             <td>${r.avg_ms.toFixed(2)}</td>
             <td>${r.count}</td>
         </tr>
@@ -307,14 +307,14 @@ function updatePuzzlesTable(data) {
     tbody.innerHTML = data.map(p => `
         <tr>
             <td>${escapeHtml(p.user)}</td>
-            <td>${p.id.substring(0, 8)}...</td>
-            <td>${p.difficulty}</td>
+            <td>${escapeHtml(p.id.substring(0, 8))}...</td>
+            <td>${escapeHtml(p.difficulty)}</td>
             <td>${'⭐'.repeat(p.rating)}</td>
             <td>${escapeHtml(p.comment)}</td>
             <td>${new Date(p.date).toLocaleString()}</td>
             <td>${p.updated_at ? new Date(p.updated_at).toLocaleString() : '-'}</td>
             <td>
-                <button class="action-btn" onclick="inspectPuzzle('${p.id}')" style="padding: 4px 8px; font-size: 0.8rem;">View</button>
+                <button class="action-btn" data-id="${escapeHtml(p.id)}" onclick="inspectPuzzle(this.dataset.id)" style="padding: 4px 8px; font-size: 0.8rem;">View</button>
             </td>
         </tr>
     `).join('');
@@ -326,8 +326,8 @@ function updateAuthLogsTable(data) {
         <tr>
             <td>${escapeHtml(log.email)}</td>
             <td>${escapeHtml(log.action)}</td>
-            <td><span class="status-badge ${log.status === 'SUCCESS' ? 'status-success' : 'status-failure'}">${log.status}</span></td>
-            <td style="font-family: monospace;">${log.ip_address}</td>
+            <td><span class="status-badge ${log.status === 'SUCCESS' ? 'status-success' : 'status-failure'}">${escapeHtml(log.status)}</span></td>
+            <td style="font-family: monospace;">${escapeHtml(log.ip_address)}</td>
             <td>${new Date(log.timestamp).toLocaleString()}</td>
         </tr>
     `).join('');
@@ -526,10 +526,10 @@ async function inspectPuzzle(puzzleId) {
 
     // Metadata
     document.getElementById('inspector-metadata').innerHTML = `
-        <strong>ID:</strong> ${p.id}<br>
+        <strong>ID:</strong> ${escapeHtml(p.id)}<br>
         <strong>User:</strong> ${escapeHtml(p.user)}<br>
-        <strong>Difficulty:</strong> ${p.difficulty}<br>
-        <strong>Status:</strong> <span class="status-badge ${p.status === 'solved' ? 'status-success' : ''}">${p.status}</span><br>
+        <strong>Difficulty:</strong> ${escapeHtml(p.difficulty)}<br>
+        <strong>Status:</strong> <span class="status-badge ${p.status === 'solved' ? 'status-success' : ''}">${escapeHtml(p.status)}</span><br>
         <strong>Created:</strong> ${new Date(p.date).toLocaleString()}<br>
         <strong>Updated:</strong> ${p.updated_at ? new Date(p.updated_at).toLocaleString() : '-'}
     `;
@@ -537,7 +537,7 @@ async function inspectPuzzle(puzzleId) {
     // Feedback
     document.getElementById('inspector-feedback').innerHTML = `
         <strong>Rating:</strong> ${'⭐'.repeat(p.rating) || 'None'}<br>
-        <strong>Difficulty Vote:</strong> ${p.difficulty_vote || '-'}/10<br>
+        <strong>Difficulty Vote:</strong> ${escapeHtml(p.difficulty_vote) || '-'}/10<br>
         <strong>Comment:</strong> <p style="background:rgba(0,0,0,0.2); padding: 5px; border-radius: 4px;">${escapeHtml(p.comment) || 'No comment'}</p>
     `;
 
@@ -550,7 +550,7 @@ async function inspectPuzzle(puzzleId) {
             <tr id="interaction-row-${idx}" style="cursor: pointer;" onclick="ReplayManager.currentStep = ${idx}; ReplayManager.updateUI();">
                 <td style="font-family:monospace; font-size:0.8rem;">${new Date(i.timestamp).toLocaleTimeString()}</td>
                 <td style="font-family:monospace; font-size:0.8rem; color: var(--text-muted);">+${(i.duration / 1000).toFixed(1)}s</td>
-                <td><strong>${i.action}</strong></td>
+                <td><strong>${escapeHtml(i.action)}</strong></td>
                 <td>${escapeHtml(i.new)}</td>
             </tr>
         `).join('');
@@ -571,15 +571,15 @@ async function loadUserJourney() {
     const identifier = document.getElementById('journey-search').value;
     if (!identifier) return;
 
-    const data = await adminFetch(`/admin/user/${identifier}/journey`);
+    const data = await adminFetch(`/admin/user/${encodeURIComponent(identifier)}/journey`);
     if (!data) return;
 
     // Update Profile
     document.getElementById('journey-name').innerText = data.user.username;
     document.getElementById('journey-stats').innerHTML = `
-        ID: ${data.user.id}<br>
-        Email: ${data.user.email}<br>
-        Solved: ${data.user.kakuros_solved}<br>
+        ID: ${escapeHtml(data.user.id)}<br>
+        Email: ${escapeHtml(data.user.email)}<br>
+        Solved: ${escapeHtml(data.user.kakuros_solved)}<br>
         Last Seen: ${new Date(data.user.last_login).toLocaleString()}
     `;
 
@@ -588,9 +588,9 @@ async function loadUserJourney() {
     tbody.innerHTML = data.interactions.map(i => `
         <tr>
             <td style="font-size: 0.8rem; color: var(--text-muted);">${new Date(i.timestamp).toLocaleTimeString()}</td>
-            <td><strong>${i.action_type}</strong></td>
-            <td>${i.puzzle_id.substring(0, 8)}</td>
-            <td>${i.details || ''}</td>
+            <td><strong>${escapeHtml(i.action_type)}</strong></td>
+            <td>${escapeHtml(i.puzzle_id.substring(0, 8))}</td>
+            <td>${escapeHtml(i.details)}</td>
         </tr>
     `).join('');
 }
