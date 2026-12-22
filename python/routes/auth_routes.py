@@ -3,7 +3,7 @@ Authentication routes for Kakuro Generator.
 Handles registration, login, OAuth, email verification, and password reset.
 """
 
-from fastapi import APIRouter, Depends, Form, HTTPException, status, Request, BackgroundTasks
+from fastapi import APIRouter, Depends, Form, HTTPException, status, Request, Response, BackgroundTasks
 from fastapi.responses import RedirectResponse
 from slowapi import Limiter
 from slowapi.util import get_remote_address
@@ -530,6 +530,48 @@ async def reset_password(request_data: ResetPasswordRequest, request: Request, d
 
 
 # OAuth Endpoints
+
+# Carries a fresh login from the provider callback to the page, keeping tokens out of URLs
+OAUTH_HANDOFF_COOKIE = "oauth_handoff"
+OAUTH_HANDOFF_PATH = "/auth/oauth/session"
+
+
+async def complete_oauth_login(user_info: Optional[dict], provider_name: str, db: Session, request: Request):
+    """
+    API clients get the tokens or the error as JSON. A browser arriving from the
+    provider is sent back to the app, which fetches the tokens from /oauth/session.
+    """
+    from_browser = "text/html" in request.headers.get("accept", "")
+    try:
+        if not user_info:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Failed to get user info from {provider_name}"
+            )
+        result = await handle_oauth_user(user_info, db, request)
+    except HTTPException as e:
+        if not from_browser:
+            raise
+        outcome = "exists" if e.status_code == status.HTTP_409_CONFLICT else "failed"
+        return RedirectResponse(f"/?oauth={outcome}", status_code=303)
+    if not from_browser:
+        return result
+    response = RedirectResponse("/?oauth=success", status_code=303)
+    response.set_cookie(
+        OAUTH_HANDOFF_COOKIE, result["refresh_token"], max_age=60, path=OAUTH_HANDOFF_PATH,
+        secure=config.APP_HOST.startswith("https"), httponly=True, samesite="lax"
+    )
+    return response
+
+
+@router.post("/oauth/session", response_model=AuthResponse)
+async def oauth_session(request: Request, response: Response, db: Session = Depends(get_db)):
+    """Exchange the cookie set by a provider callback for tokens and clear it."""
+    token = request.cookies.get(OAUTH_HANDOFF_COOKIE)
+    if not token:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="No pending sign-in")
+    response.delete_cookie(OAUTH_HANDOFF_COOKIE, path=OAUTH_HANDOFF_PATH)
+    return await refresh_access_token(RefreshTokenRequest(refresh_token=token), db)
 @router.get("/oauth/{provider}")
 async def oauth_login(provider: str, request: Request):
     """
@@ -547,45 +589,27 @@ async def oauth_login(provider: str, request: Request):
 @router.get("/google/callback", response_model=AuthResponse)
 async def google_callback(request: Request, db: Session = Depends(get_db)):
     """Handle Google OAuth callback."""
-    user_info = await get_google_user_info(request)
-    if not user_info:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Failed to get user info from Google"
-        )
-    
-    return await handle_oauth_user(user_info, db, request)
+    return await complete_oauth_login(await get_google_user_info(request), "Google", db, request)
 
 
 @router.get("/facebook/callback", response_model=AuthResponse)
 async def facebook_callback(request: Request, db: Session = Depends(get_db)):
     """Handle Facebook OAuth callback."""
-    user_info = await get_facebook_user_info(request)
-    if not user_info:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Failed to get user info from Facebook"
-        )
-    
-    return await handle_oauth_user(user_info, db, request)
+    return await complete_oauth_login(await get_facebook_user_info(request), "Facebook", db, request)
 
 
 @router.post("/apple/callback", response_model=AuthResponse)
 async def apple_callback(
     request: Request,
-    id_token: str = Form(...),
-    state: str = Form(...),
+    id_token: Optional[str] = Form(None),  # absent if the user cancelled
+    state: Optional[str] = Form(None),
     db: Session = Depends(get_db)
 ):
     """Handle Apple Sign In callback (Apple sends a form post)."""
-    user_info = await get_apple_user_info(request, id_token, state)
-    if not user_info:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Failed to get user info from Apple"
-        )
-    
-    return await handle_oauth_user(user_info, db, request)
+    user_info = None
+    if id_token and state:
+        user_info = await get_apple_user_info(request, id_token, state)
+    return await complete_oauth_login(user_info, "Apple", db, request)
 
 
 async def handle_oauth_user(user_info: dict, db: Session, request: Request) -> AuthResponse:

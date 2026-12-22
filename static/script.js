@@ -285,6 +285,7 @@ async function fetchInfo() {
         if (res.ok) {
             state.info = await res.json();
             console.log("App info loaded:", state.info);
+            showOAuthButtons(state.info.oauthProviders);
         }
     } catch (e) {
         console.error("Failed to fetch app info:", e);
@@ -2247,6 +2248,13 @@ function initAuth() {
     // Setup event listeners
     setupAuthEventListeners();
 
+    // Coming back from Google or Apple sign-in
+    const oauthOutcome = urlParams.get('oauth');
+    if (oauthOutcome) {
+        window.history.replaceState({}, document.title, window.location.pathname);
+        completeOAuthLogin(oauthOutcome);
+    }
+
     // If we have tokens, fetch user profile
     if (state.accessToken) {
         fetchUserProfile();
@@ -3041,7 +3049,34 @@ window.logout = handleLogout;
 
 function handleOAuth(provider) {
     // Redirect to OAuth endpoint
-    window.location.href = `/auth/${provider}`;
+    window.location.href = `/auth/oauth/${provider}`;
+}
+
+function showOAuthButtons(providers = []) {
+    document.querySelectorAll('.btn-oauth').forEach(btn => {
+        btn.style.display = providers.includes(btn.dataset.provider) ? '' : 'none';
+    });
+    document.querySelectorAll('.oauth-section').forEach(section => {
+        section.style.display = providers.length ? '' : 'none';
+    });
+}
+
+async function completeOAuthLogin(outcome) {
+    if (outcome === 'exists') {
+        showToast('An account with this email already exists. Please sign in the way you registered.');
+        return;
+    }
+    try {
+        const res = outcome === 'success' && await fetch('/auth/oauth/session', { method: 'POST' });
+        if (!res || !res.ok) throw new Error('Sign-in failed');
+        const data = await res.json();
+        setTokens(data.access_token, data.refresh_token);
+        await fetchUserProfile();
+        showToast('Welcome!');
+    } catch (e) {
+        console.error('OAuth sign-in failed:', e);
+        showToast('Sign-in failed. Please try again.');
+    }
 }
 
 function setTokens(accessToken, refreshToken) {
@@ -3132,7 +3167,8 @@ function updateAuthUI() {
         // Logged in
         if (authButtons) authButtons.style.display = 'none';
         if (userMenu) userMenu.style.display = 'block';
-        if (userName) userName.textContent = state.user.username;
+        // Accounts created through Google or Apple have no username
+        if (userName) userName.textContent = state.user.username || state.user.full_name || state.user.email;
         if (userEmail) userEmail.textContent = state.user.email;
         if (userSolved) userSolved.textContent = `${state.user.kakuros_solved} puzzles solved`;
         const userScoreDisplay = document.getElementById('user-score-display');

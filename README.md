@@ -49,6 +49,19 @@ Environment variables, or a `.env` file in the repository root:
 | `RESEND_API_KEY`, `RESEND_FROM_EMAIL` | E-mail delivery. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `FACEBOOK_CLIENT_ID`, `FACEBOOK_CLIENT_SECRET`, `APPLE_CLIENT_ID`, `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` | OAuth providers. |
 
+### Google and Apple sign-in
+
+The buttons appear only for providers that are fully configured.
+
+- **Google**: set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` of an OAuth web client and register `<APP_HOST>/auth/google/callback` as redirect URI.
+- **Apple**: set `APPLE_CLIENT_ID` (the Services ID), `APPLE_TEAM_ID`, `APPLE_KEY_ID` and `APPLE_PRIVATE_KEY` and register `<APP_HOST>/auth/apple/callback` as return URL. Apple requires HTTPS.
+
+The tests replace the providers; neither flow has been run against the real services.
+
+### Scores
+
+The server decides difficulty and solved state from the puzzles it generated. Puzzles it does not know, including those from `/generate`, can be saved but earn no points. The browser receives the solution for the Check function, so scores are not proof against a determined cheater.
+
 ---
 
 ## Tests

@@ -319,7 +319,11 @@ async def get_info():
     """Expose application info to the frontend."""
     return {
         "debug": config.DEBUG,
-        "version": "1.0.0"
+        "version": "1.0.0",
+        # The frontend shows a sign-in button for these only
+        "oauthProviders": [name for name, configured in (
+            ("google", config.is_google_configured()),
+            ("apple", config.is_apple_configured())) if configured]
     }
 
 # Minimum white cells required to accept a puzzle
@@ -1060,7 +1064,7 @@ def get_monthly_leaderboard(db: Session = Depends(get_db)):
         func.sum(ScoreRecord.points).label("monthly_points"),
         func.count(ScoreRecord.id).label("monthly_solved")
     ).join(ScoreRecord, User.id == ScoreRecord.user_id)\
-     .filter(ScoreRecord.created_at >= start_of_month)\
+     .filter(ScoreRecord.created_at >= start_of_month, User.username.isnot(None))\
      .group_by(User.id)\
      .order_by(desc("monthly_points"))\
      .limit(50).all()
