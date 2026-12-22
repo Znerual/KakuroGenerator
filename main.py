@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 from sqlalchemy.orm import Session
-from sqlalchemy import func, select, desc, case, cast, Float
+from sqlalchemy import func, select, update, desc, case, cast, Float
 import os
 import sys
 import webbrowser
@@ -580,6 +580,8 @@ def save_puzzle_endpoint(
                         height=request.height,
                         difficulty=request.difficulty,
                         grid=request.grid,
+                        difficulty_score=0.0,
+                        difficulty_data={}
                     )
                     db.add(new_template)
                     db.flush() # get id
@@ -587,8 +589,14 @@ def save_puzzle_endpoint(
                 
                 db.add(puzzle)
             
+            # Points are awarded once per puzzle, also if its status is reset and solved again
+            if is_new_solve and db.query(ScoreRecord.id).filter(
+                    ScoreRecord.user_id == current_user.id,
+                    ScoreRecord.puzzle_id == puzzle.id).first():
+                is_new_solve = False
+
             if is_new_solve:
-                points = DIFFICULTY_POINTS.get(request.difficulty, 0)
+                points = DIFFICULTY_POINTS.get(puzzle.difficulty, 0)
                 db.execute(
                     update(User)
                     .where(User.id == current_user.id)
@@ -603,7 +611,7 @@ def save_puzzle_endpoint(
                     user_id=current_user.id,
                     puzzle_id=puzzle.id,
                     points=points,
-                    difficulty=request.difficulty
+                    difficulty=puzzle.difficulty
                 )
                 db.add(score_record)
             
