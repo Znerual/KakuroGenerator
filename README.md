@@ -56,6 +56,8 @@ The buttons appear only for providers that are fully configured.
 - **Google**: set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` of an OAuth web client and register `<APP_HOST>/auth/google/callback` as redirect URI.
 - **Apple**: set `APPLE_CLIENT_ID` (the Services ID), `APPLE_TEAM_ID`, `APPLE_KEY_ID` and `APPLE_PRIVATE_KEY` and register `<APP_HOST>/auth/apple/callback` as return URL. Apple requires HTTPS.
 
+Accounts created this way have no username. The page asks for one after sign-in until it is chosen; without one the account is not on the leaderboards.
+
 The tests replace the providers; neither flow has been run against the real services.
 
 ### Scores

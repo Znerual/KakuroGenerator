@@ -2378,6 +2378,22 @@ function setupAuthEventListeners() {
         }
     });
 
+    const btnUsernameSubmit = document.getElementById('btn-username-submit');
+    const chosenUsername = document.getElementById('choose-username');
+    const usernameLater = document.getElementById('username-later');
+    if (btnUsernameSubmit) btnUsernameSubmit.addEventListener('click', handleChooseUsername);
+    if (chosenUsername) {
+        chosenUsername.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') handleChooseUsername();
+        });
+    }
+    if (usernameLater) {
+        usernameLater.addEventListener('click', (e) => {
+            e.preventDefault();
+            closeAuthModal();
+        });
+    }
+
     // Setup OAuth buttons
     document.querySelectorAll('.btn-oauth').forEach(btn => {
         btn.addEventListener('click', () => {
@@ -2551,6 +2567,9 @@ function showAuthForm(form) {
     } else if (form === 'reset') {
         const resetForm = document.getElementById('reset-password-form');
         if (resetForm) resetForm.style.display = 'block';
+    } else if (form === 'username') {
+        const usernameForm = document.getElementById('username-form');
+        if (usernameForm) usernameForm.style.display = 'block';
     }
     clearAuthErrors();
 }
@@ -2576,7 +2595,12 @@ function clearAuthErrors() {
     const forgotError = document.getElementById('forgot-error');
     const forgotSuccess = document.getElementById('forgot-success');
     const resetError = document.getElementById('reset-error');
+    const usernameError = document.getElementById('username-error');
 
+    if (usernameError) {
+        usernameError.textContent = '';
+        usernameError.classList.remove('show');
+    }
     if (forgotError) {
         forgotError.textContent = '';
         forgotError.classList.remove('show');
@@ -3073,9 +3097,37 @@ async function completeOAuthLogin(outcome) {
         setTokens(data.access_token, data.refresh_token);
         await fetchUserProfile();
         showToast('Welcome!');
+        // Google and Apple send no username; asked at each sign-in until one is chosen
+        if (state.user && !state.user.username) openAuthModal('username');
     } catch (e) {
         console.error('OAuth sign-in failed:', e);
         showToast('Sign-in failed. Please try again.');
+    }
+}
+
+async function handleChooseUsername() {
+    const username = document.getElementById('choose-username').value.trim();
+    if (!username) {
+        showAuthError('username', 'Please enter a username');
+        return;
+    }
+    try {
+        const res = await authFetch('/auth/username', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            showAuthError('username', typeof data.detail === 'string' ? data.detail : 'Could not save the username');
+            return;
+        }
+        state.user = data;
+        updateAuthUI();
+        closeAuthModal();
+    } catch (e) {
+        console.error('Saving the username failed:', e);
+        showAuthError('username', 'Could not save the username. Please try again.');
     }
 }
 

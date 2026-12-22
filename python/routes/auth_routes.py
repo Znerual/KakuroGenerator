@@ -8,6 +8,7 @@ from fastapi.responses import RedirectResponse
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, EmailStr
 from typing import Optional
@@ -54,6 +55,7 @@ limiter = Limiter(key_func=get_remote_address)
 # Wrong guesses allowed per 6-digit verification code
 MAX_VERIFICATION_ATTEMPTS = 5
 MAX_RESENT_CODES_PER_DAY = 10
+MAX_USERNAME_LENGTH = 30
 
 
 # Request/Response Models
@@ -84,6 +86,10 @@ class RefreshTokenRequest(BaseModel):
 
 class ResendVerificationRequest(BaseModel):
     email: EmailStr
+
+
+class UsernameRequest(BaseModel):
+    username: str
 
 
 class VerifyEmailRequest(BaseModel):
@@ -663,7 +669,7 @@ async def handle_oauth_user(user_info: dict, db: Session, request: Request) -> A
             user = User(
                 id=str(uuid.uuid4()),
                 email=email,
-                username=None,  # Can be set later
+                username=None,  # The page asks for it, see choose_username
                 full_name=user_info.get('name'),
                 oauth_provider=provider,
                 oauth_id=oauth_id,
@@ -701,6 +707,30 @@ async def handle_oauth_user(user_info: dict, db: Session, request: Request) -> A
 async def get_me(current_user: User = Depends(get_required_user)):
     """Get current user's profile."""
     return current_user.to_dict()
+
+
+@router.post("/username")
+@limiter.limit("10/minute")
+async def choose_username(data: UsernameRequest, request: Request, db: Session = Depends(get_db),
+                          current_user: User = Depends(get_required_user)):
+    """Set the username of an account that has none yet, as after Google or Apple sign-in."""
+    username = data.username.strip()
+    if not 1 <= len(username) <= MAX_USERNAME_LENGTH or not username.isprintable():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=f"Please choose a username with 1 to {MAX_USERNAME_LENGTH} characters")
+    if current_user.username:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This account already has a username")
+    taken = HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Username already taken")
+    if db.query(User.id).filter(User.username == username).first():
+        raise taken
+    user = db.get(User, current_user.id)
+    user.username = username
+    try:
+        db.commit()
+    except IntegrityError:  # somebody else took it in the meantime
+        db.rollback()
+        raise taken
+    return user.to_dict()
 
 
 @router.get("/check")

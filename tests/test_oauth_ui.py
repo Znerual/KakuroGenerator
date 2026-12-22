@@ -130,3 +130,34 @@ def test_monthly_leaderboard_skips_accounts_without_username(client, db, make_us
         db.add(ScoreRecord(user_id=user.id, puzzle_id=user.id, points=10, difficulty="easy"))
     db.commit()
     assert [e["username"] for e in client.get("/leaderboard/monthly").json()] == ["named"]
+
+
+def test_account_without_username_can_choose_one_once(client, db, make_user, login):
+    make_user(username="taken")
+    headers, _ = login(make_user(username=None))
+
+    def choose(name, **kwargs):
+        return client.post("/auth/username", json={"username": name}, **kwargs)
+
+    assert choose("solver").status_code == 401
+    for bad in ("", "   ", "x" * 31, "a\nb"):
+        assert choose(bad, headers=headers).status_code == 400, bad
+    assert choose("taken", headers=headers).json()["detail"] == "Username already taken"
+    assert choose("  solver ", headers=headers).json()["username"] == "solver"
+    assert client.get("/auth/me", headers=headers).json()["username"] == "solver"
+    assert choose("other", headers=headers).status_code == 409
+
+
+@needs_node
+@pytest.mark.parametrize("username, opened", [("null", "username"), ("'solver'", "")])
+def test_page_asks_for_a_missing_username_after_sign_in(username, opened):
+    out = html_written("script.js", """
+        fetch = async url => ({ok: true, status: 200, json: async () => url === '/auth/oauth/session'
+            ? {access_token: 'a', refresh_token: 'r'} : {email: 'g@example.com', username: %s}});
+        showToast = () => {};
+        const opened = [];
+        openAuthModal = form => opened.push(form);
+        completeOAuthLogin('success').then(() => {
+            document.getElementById('out').innerHTML = opened.join(' ');
+        });""" % username)
+    assert out == opened

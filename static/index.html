@@ -457,6 +457,23 @@
                 <div id="reset-error" class="auth-error"></div>
                 <button id="btn-reset-submit" class="btn-large btn-primary">Reset Password</button>
             </div>
+
+            <!-- Username Form, after the first Google or Apple sign-in -->
+            <div id="username-form" class="auth-form" style="display: none;">
+                <h2>Choose a Username</h2>
+                <p class="auth-subtitle">It is shown on the leaderboard. Without one you are not listed.</p>
+
+                <div class="form-group">
+                    <label for="choose-username">Username</label>
+                    <input type="text" id="choose-username" class="form-input" maxlength="30" placeholder="puzzlemaster">
+                </div>
+                <div id="username-error" class="auth-error"></div>
+                <button id="btn-username-submit" class="btn-large btn-primary">Save</button>
+
+                <p class="auth-switch">
+                    <a href="#" id="username-later">Not now</a>
+                </p>
+            </div>
         </div>
     </div>
     <!-- NEW GAME MODAL (Unified) -->
