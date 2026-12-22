@@ -10,16 +10,18 @@ class TestKakuro(unittest.TestCase):
         self.assertTrue(len(board.white_cells) > 0)
         
     def test_solver(self):
-        board = KakuroBoard(5, 5)
-        board.generate_topology(density=0.2)
+        # 10x10: smaller boards cannot reach the generator's minimum of white cells
+        board = KakuroBoard(10, 10)
+        self.assertTrue(board.generate_topology())
+        
         solver = CSPSolver(board)
         success = solver.solve_fill()
         self.assertTrue(success)
         
         solver.calculate_clues()
         clues = 0
-        for r in range(5):
-            for c in range(5):
+        for r in range(10):
+            for c in range(10):
                 cell = board.get_cell(r, c)
                 if cell.type == CellType.BLOCK:
                     if cell.clue_h or cell.clue_v:

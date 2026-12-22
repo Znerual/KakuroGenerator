@@ -661,10 +661,10 @@ class CSPSolver:
             # Sum check (ONLY if not ignoring clues)
             if not ignore_clues:
                 clue_cell = self.board.grid[var.sector_h[0].r][var.sector_h[0].c - 1]
-                if clue_cell.clue_h is None: return False # Should not happen in solver mode
-                
-                if curr_sum > clue_cell.clue_h: return False
-                if filled_count == len(var.sector_h) and curr_sum != clue_cell.clue_h: return False
+                # A sector without a clue yet (first fill of a topology) has no sum constraint
+                if clue_cell.clue_h is not None:
+                    if curr_sum > clue_cell.clue_h: return False
+                    if filled_count == len(var.sector_h) and curr_sum != clue_cell.clue_h: return False
 
         # --- VERTICAL CHECK ---
         if var.sector_v:
@@ -679,10 +679,9 @@ class CSPSolver:
             
             if not ignore_clues:
                 clue_cell = self.board.grid[var.sector_v[0].r - 1][var.sector_v[0].c]
-                if clue_cell.clue_v is None: return False
-
-                if curr_sum > clue_cell.clue_v: return False
-                if filled_count == len(var.sector_v) and curr_sum != clue_cell.clue_v: return False
+                if clue_cell.clue_v is not None:
+                    if curr_sum > clue_cell.clue_v: return False
+                    if filled_count == len(var.sector_v) and curr_sum != clue_cell.clue_v: return False
         
         return True
 

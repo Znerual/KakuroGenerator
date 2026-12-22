@@ -30,7 +30,7 @@ class TestCppAvailability:
         """Test direct import of C++ module"""
         if CPP_AVAILABLE:
             try:
-                import kakuro_cpp
+                from kakuro import kakuro_cpp
                 assert hasattr(kakuro_cpp, 'KakuroBoard')
                 assert hasattr(kakuro_cpp, 'CSPSolver')
             except ImportError:

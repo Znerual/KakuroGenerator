@@ -9,30 +9,21 @@ import random
 
 def test_repro():
     print("Testing for non-unique puzzles...")
-    non_unique_found = 0
-    total = 20
+    random.seed(1)
+    generated = 0
     
-    for i in range(total):
-        # Generate a puzzle WITHOUT uniqueness check (like currently done by default)
-        width, height = 8, 8
-        board = KakuroBoard(width, height)
-        board.generate_topology(density=0.15, max_sector_length=9)
-        
+    for i in range(40):
+        if generated == 3:
+            break
+        board = KakuroBoard(8, 8)
         solver = CSPSolver(board)
-        # Generate WITH uniqueness check
-        success, msg = solver.generate_with_uniqueness(max_iterations=10)
-        if success:
-            # Verify uniqueness again with a higher node limit to be sure
-            is_unique = solver.verify_unique_solution(max_nodes=100000)
-            if not is_unique:
-                non_unique_found += 1
-                print(f"Puzzle {i+1}: NOT UNIQUE!")
-            else:
-                print(f"Puzzle {i+1}: Unique.")
-        else:
-            print(f"Puzzle {i+1}: Generation failed (fill).")
+        if not solver.generate_puzzle("very_easy"):
+            continue
+        generated += 1
+        is_unique, _ = solver.check_uniqueness()
+        assert is_unique, f"Puzzle {i+1} is not unique"
 
-    print(f"\nResult: Found {non_unique_found} / {total} non-unique puzzles.")
+    assert generated > 0
 
 if __name__ == "__main__":
     test_repro()

@@ -143,7 +143,8 @@ class KakuroBoard:
             else:
                 if self._place_random_seed():
                     self._grow_lattice(density, max_sector_length)
-                    success = len(self._collect_white_cells()) > 0
+                    self._collect_white_cells()
+                    success = len(self.white_cells) > 0
 
             if not success:
                 continue
