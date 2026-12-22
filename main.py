@@ -924,7 +924,6 @@ def reset_password_redirect(token: str):
     """
     Redirects to the main app with the reset_token parameter.
     """
-    logger.debug(f"Redirecting to reset password: {token}")
     return RedirectResponse(url=f"/?reset_token={token}")
 
 

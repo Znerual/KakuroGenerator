@@ -16,7 +16,7 @@ import uuid
 from datetime import datetime, timezone, timedelta
 
 from kakuro.database import get_db
-from kakuro.models import User
+from kakuro.models import User, AuthLog
 from kakuro.auth import (
     hash_password,
     verify_password,
@@ -53,6 +53,7 @@ limiter = Limiter(key_func=get_remote_address)
 
 # Wrong guesses allowed per 6-digit verification code
 MAX_VERIFICATION_ATTEMPTS = 5
+MAX_RESENT_CODES_PER_DAY = 10
 
 
 # Request/Response Models
@@ -390,40 +391,53 @@ async def verify_email(
 
 @router.post("/resend-verification", response_model=MessageResponse)
 @limiter.limit("5/minute")
-async def resend_verification(request: ResendVerificationRequest, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+async def resend_verification(resend_data: ResendVerificationRequest, request: Request, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     """
     Resend verification code to user.
     """
     # Find user
-    user = db.query(User).filter(User.email == request.email).first()
+    user = db.query(User).filter(User.email == resend_data.email).first()
     if not user:
         # Don't reveal if email exists (security best practice)
-        log_auth_attempt(db, request.email, "RESEND_VERIFICATION", "FAILURE", request, reason="User not found")
+        log_auth_attempt(db, resend_data.email, "RESEND_VERIFICATION", "FAILURE", request, reason="User not found")
         return {"message": "If an account exists with this email, a verification code has been sent."}
     
     # Check if already verified
     if user.email_verified:
-        log_auth_attempt(db, request.email, "RESEND_VERIFICATION", "FAILURE", request, reason="Email already verified")
+        log_auth_attempt(db, resend_data.email, "RESEND_VERIFICATION", "FAILURE", request, reason="Email already verified")
         return {"message": "This email is already verified. You can log in now."}
     
     # Generate new verification code
     expire_hours = getattr(config, 'EMAIL_VERIFICATION_EXPIRE_HOURS', 1.0)
+    now = datetime.now(timezone.utc)
 
     current_expires_at = user.verification_code_expires_at
-    if current_expires_at.tzinfo is None:
-        current_expires_at = current_expires_at.replace(tzinfo=timezone.utc)
+    if current_expires_at:
+        if current_expires_at.tzinfo is None:
+            current_expires_at = current_expires_at.replace(tzinfo=timezone.utc)
 
+        # The time the current code was created is (Expires - Lifetime)
+        # Using timedelta to reverse check
+        created_at = current_expires_at - timedelta(hours=expire_hours)
 
-    # The time the current code was created is (Expires - Lifetime)
-    # Using timedelta to reverse check
-    created_at = current_expires_at - timedelta(hours=expire_hours)
-    
-    # If the code was created less than 60 seconds ago, block the request
-    if (now - created_at).total_seconds() < 60:
-        log_auth_attempt(db, request.email, "RESEND_VERIFICATION", "FAILURE", request, reason="Too many requests")
+        # If the code was created less than 60 seconds ago, block the request
+        if (now - created_at).total_seconds() < 60:
+            log_auth_attempt(db, resend_data.email, "RESEND_VERIFICATION", "FAILURE", request, reason="Too many requests")
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Please wait 60 seconds before requesting a new code."
+            )
+
+    # Every new code allows new guesses, so the number of codes is capped as well
+    issued_today = db.query(AuthLog).filter(
+        AuthLog.user_id == user.id,
+        AuthLog.action == "VERIFICATION_CODE_ISSUED",
+        AuthLog.timestamp >= now - timedelta(hours=24)
+    ).count()
+    if issued_today >= MAX_RESENT_CODES_PER_DAY:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Please wait 60 seconds before requesting a new code."
+            detail="Too many codes requested. Please try again tomorrow."
         )
     
     verification_code = generate_verification_code()
@@ -431,14 +445,16 @@ async def resend_verification(request: ResendVerificationRequest, background_tas
     
     user.verification_code = verification_code
     user.verification_code_expires_at = code_expires
+    user.verification_attempts = 0
     db.commit()
+    log_auth_attempt(db, user.email, "VERIFICATION_CODE_ISSUED", "SUCCESS", request, user_id=user.id)
     
     # Send verification email
     if config.is_resend_configured():
-        log_auth_attempt(db, request.email, "RESEND_VERIFICATION", "SUCCESS", request, reason="Verification code resent")
+        log_auth_attempt(db, resend_data.email, "RESEND_VERIFICATION", "SUCCESS", request, reason="Verification code resent")
         background_tasks.add_task(send_verification_email, user.email, verification_code, user.full_name or user.username)
     else:
-        log_auth_attempt(db, request.email, "RESEND_VERIFICATION", "FAILURE", request, reason="Email service not configured")
+        log_auth_attempt(db, resend_data.email, "RESEND_VERIFICATION", "FAILURE", request, reason="Email service not configured")
         if config.DEBUG:
             print(f"DEV MODE: Resent verification code for {user.email}: {verification_code}")
     
@@ -466,7 +482,8 @@ async def forgot_password(request_data: ForgotPasswordRequest, request: Request,
         log_auth_attempt(db, request_data.email, "FORGOT_PASSWORD", "SUCCESS", request, reason="Password reset email sent")
     else:
         log_auth_attempt(db, request_data.email, "FORGOT_PASSWORD", "FAILURE", request, reason="Email service not configured")
-        print(f"DEV MODE: Password reset email with link: {config.APP_HOST}/reset-password?token={reset_token}")
+        if config.DEBUG:
+            print(f"DEV MODE: Password reset email with link: {config.APP_HOST}/reset-password?token={reset_token}")
 
     
     return {"message": "If an account exists with this email, a password reset link has been sent."}
@@ -481,7 +498,7 @@ async def reset_password(request_data: ResetPasswordRequest, request: Request, d
     # Verify token
     token_data = verify_password_reset_token(request_data.token)
     if not token_data:
-        log_auth_attempt(db, request_data.email, "RESET_PASSWORD", "FAILURE", request, reason="Invalid or expired reset token")
+        log_auth_attempt(db, "unknown", "RESET_PASSWORD", "FAILURE", request, reason="Invalid or expired reset token")
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid or expired reset token"
@@ -490,7 +507,7 @@ async def reset_password(request_data: ResetPasswordRequest, request: Request, d
     # Find user
     user = db.query(User).filter(User.id == token_data["user_id"]).first()
     if not user or not user.password_hash:
-        log_auth_attempt(db, request_data.email, "RESET_PASSWORD", "FAILURE", request, reason="User not found or cannot reset password")
+        log_auth_attempt(db, token_data["email"], "RESET_PASSWORD", "FAILURE", request, reason="User not found or cannot reset password")
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User not found or cannot reset password"
