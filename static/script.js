@@ -1000,18 +1000,11 @@ async function saveCurrentState(silent = false) {
     };
 
     try {
-        const postSave = () => fetch('/save', {
+        const res = await authFetch('/save', {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                ...getAuthHeaders()
-            },
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(data)
         });
-        let res = await postSave();
-        if (res.status === 401 && await refreshAccessToken()) {
-            res = await postSave();
-        }
         if (res.ok) {
             if (!silent) showToast("Progress Saved!");
 
@@ -1070,12 +1063,9 @@ async function downloadBook() {
     showToast("Generating your PDF book...");
 
     try {
-        const res = await fetch('/api/generate-book', {
+        const res = await authFetch('/api/generate-book', {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                ...getAuthHeaders()
-            },
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 difficulty: difficulty,
                 num_puzzles: numPuzzles,
@@ -1119,9 +1109,7 @@ async function openLibrary() {
 async function renderLibrary() {
     libraryList.innerHTML = '<p>Loading puzzles...</p>';
     try {
-        const res = await fetch('/list_saved', {
-            headers: getAuthHeaders()
-        });
+        const res = await authFetch('/list_saved');
         const puzzles = await res.json();
 
         const filtered = puzzles.filter(p => p.status === state.currentTab);
@@ -1370,9 +1358,7 @@ function setupCellInteractions(element, r, c) {
 
 async function loadSavedPuzzle(id) {
     try {
-        const res = await fetch(`/load/${id}`, {
-            headers: getAuthHeaders()
-        });
+        const res = await authFetch(`/load/${id}`);
         if (!res.ok) throw new Error("Failed to load");
         const data = await res.json();
         loadPuzzleIntoState(data);
@@ -1386,9 +1372,7 @@ async function loadSavedPuzzle(id) {
 async function loadSolutionMode(id) {
     try {
         showToast("Targeting solution...");
-        const res = await fetch(`/load/${id}`, {
-            headers: getAuthHeaders()
-        });
+        const res = await authFetch(`/load/${id}`);
         if (!res.ok) throw new Error("Puzzle not found");
         const data = await res.json();
         loadPuzzleIntoState(data);
@@ -1418,10 +1402,7 @@ async function deletePuzzle(event, id) {
     if (!confirm("Delete this puzzle?")) return;
 
     try {
-        const res = await fetch(`/delete/${id}`, {
-            method: 'DELETE',
-            headers: getAuthHeaders()
-        });
+        const res = await authFetch(`/delete/${id}`, { method: 'DELETE' });
         if (res.ok) {
             renderLibrary();
         }
@@ -3122,6 +3103,21 @@ function getAuthHeaders() {
         headers['Authorization'] = `Bearer ${state.accessToken}`;
     }
     return headers;
+}
+
+// fetch with the access token; an expired token is refreshed once and the request retried
+async function authFetch(url, options = {}) {
+    const send = () => fetch(url, { ...options, headers: { ...options.headers, ...getAuthHeaders() } });
+    let res = await send();
+    if (res.status === 401 && state.accessToken) {
+        if (await refreshAccessToken()) {
+            res = await send();
+        } else {
+            handleLogout();
+            res = await send();
+        }
+    }
+    return res;
 }
 
 function updateAuthUI() {

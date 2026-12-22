@@ -40,7 +40,7 @@ def test_puzzle_library():
     html = html_written("script.js", """
         setupGlobals();
         libraryList = document.getElementById('library-list');
-        fetch = async () => ({json: async () => [{id: E, difficulty: 'easy', width: E, height: 1,
+        fetch = async () => ({status: 200, json: async () => [{id: E, difficulty: 'easy', width: E, height: 1,
             status: 'started', timestamp: 0, userGrid: [[{type: 'WHITE', userValue: E}]]}]});
         renderLibrary();""")
     assert_inert(html)

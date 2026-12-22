@@ -484,6 +484,17 @@ class SaveRequest(BaseModel):
     timestamp: Optional[str] = None
     template_id: Optional[str] = None
 
+def get_user_or_anonymous(
+    request: Request,
+    current_user: Optional[User] = Depends(get_current_user)
+) -> Optional[User]:
+    """None only for requests without credentials. An expired or revoked token is a
+    401, so that its owner is not silently handled as an anonymous visitor."""
+    if not current_user and request.headers.get("Authorization"):
+        raise HTTPException(status_code=401, detail="Invalid or expired token")
+    return current_user
+
+
 def may_modify(puzzle: Optional[Puzzle], user: Optional[User]) -> bool:
     """A puzzle with an owner is writable by that owner only. Ownerless (anonymous)
     puzzles are writable by whoever knows their id."""
@@ -504,15 +515,10 @@ def add_feedback_once(puzzle: Puzzle, request: SaveRequest):
 @app.post("/save")
 def save_puzzle_endpoint(
     request: SaveRequest,
-    http_request: Request,
     db: Session = Depends(get_db),
-    current_user: Optional[User] = Depends(get_current_user)
+    current_user: Optional[User] = Depends(get_user_or_anonymous)
 ):
     """Save a puzzle. If user is authenticated, associates with their account."""
-    # An expired token must not silently turn into an anonymous save.
-    if not current_user and http_request.headers.get("Authorization"):
-        raise HTTPException(status_code=401, detail="Invalid or expired token")
-
     existing = db.query(Puzzle).filter(Puzzle.id == request.id).first()
     if not may_modify(existing, current_user):
         if not existing.short_id:
@@ -685,7 +691,7 @@ def save_puzzle_endpoint(
 @app.get("/list_saved")
 def list_saved_puzzles(
     db: Session = Depends(get_db),
-    current_user: Optional[User] = Depends(get_current_user)
+    current_user: Optional[User] = Depends(get_user_or_anonymous)
 ):
     """List saved puzzles. If authenticated, returns user's puzzles from DB."""
     if current_user:
@@ -700,7 +706,7 @@ def list_saved_puzzles(
 def load_puzzle_endpoint(
     puzzle_id: str,
     db: Session = Depends(get_db),
-    current_user: Optional[User] = Depends(get_current_user)
+    current_user: Optional[User] = Depends(get_user_or_anonymous)
 ):
     """Load a puzzle by ID."""
     # 1. Try loading by full UUID from DB

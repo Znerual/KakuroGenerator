@@ -109,3 +109,11 @@ def test_book_size_is_bounded(client, make_user, login):
     headers, _ = login(make_user())
     res = client.post("/api/generate-book", json={"num_puzzles": 100000}, headers=headers)
     assert res.status_code == 422
+
+
+def test_expired_token_is_not_served_the_anonymous_view(client, make_user, login):
+    _, _, pid = owned(client, make_user, login)
+    stale = {"Authorization": "Bearer expired"}
+    # A stripped copy would be saved back over the owner's progress after a token refresh.
+    assert client.get(f"/load/{pid}", headers=stale).status_code == 401
+    assert client.get("/list_saved", headers=stale).status_code == 401
