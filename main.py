@@ -880,13 +880,6 @@ def fetch_new_puzzles_from_pool(db: Session, current_user: Optional[User], diffi
     needed = limit - len(puzzles_to_return)
     if needed > 0:
         logger.info(f"Pool exhausted (needed {needed}), generating fallback...")
-        # Need to import KakuroBoard/CSPSolver here if not available globally or use wrapper
-        # The file has imports at top: from kakuro import KakuroBoard, CSPSolver
-        # But wait, lines 654 inside get_puzzle_feed had: from kakuro.kakuro_wrapper import ...
-        # I should check if I need that specific wrapper or the one imported at top.
-        # Top level says: from kakuro import KakuroBoard, CSPSolver
-        # Let's use the top level ones.
-        
         min_s, max_s = DIFFICULTY_SIZE_RANGES.get(difficulty, (10, 10))
         min_white = MIN_CELLS_MAP.get(difficulty, 12)
         
