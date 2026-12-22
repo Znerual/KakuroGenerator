@@ -1,5 +1,6 @@
 from typing import List, Dict, Optional
 import os
+import re
 import json
 import uuid
 import sys
@@ -21,19 +22,32 @@ def get_storage_path():
 
 STORAGE_DIR = get_storage_path()
 
+# Puzzle ids come from the client and become file names.
+SAFE_ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
+
+
+def _puzzle_path(puzzle_id: str) -> Optional[str]:
+    """Path of a puzzle file, or None if the id is not safe to use as a file name."""
+    if not re.fullmatch(SAFE_ID_PATTERN, puzzle_id):
+        return None
+    return os.path.join(STORAGE_DIR, f"{puzzle_id}.json")
+
+
 def ensure_storage_dir():
     if not os.path.exists(STORAGE_DIR):
         os.makedirs(STORAGE_DIR)
 
 def save_puzzle(puzzle_id: str, data: Dict):
+    filepath = _puzzle_path(puzzle_id)
+    if filepath is None:
+        raise ValueError("Unsafe puzzle id")
     ensure_storage_dir()
-    filepath = os.path.join(STORAGE_DIR, f"{puzzle_id}.json")
     with open(filepath, "w") as f:
         json.dump(data, f, indent=4)
 
 def load_puzzle(puzzle_id: str) -> Optional[Dict]:
-    filepath = os.path.join(STORAGE_DIR, f"{puzzle_id}.json")
-    if not os.path.exists(filepath):
+    filepath = _puzzle_path(puzzle_id)
+    if filepath is None or not os.path.exists(filepath):
         return None
     with open(filepath, "r") as f:
         return json.load(f)
@@ -63,8 +77,8 @@ def list_puzzles() -> List[Dict]:
     return puzzles
 
 def delete_puzzle(puzzle_id: str) -> bool:
-    filepath = os.path.join(STORAGE_DIR, f"{puzzle_id}.json")
-    if os.path.exists(filepath):
+    filepath = _puzzle_path(puzzle_id)
+    if filepath is not None and os.path.exists(filepath):
         os.remove(filepath)
         return True
     return False

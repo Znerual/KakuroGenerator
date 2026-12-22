@@ -467,7 +467,7 @@ def skip_puzzle(
     return {"status": "ignored", "reason": "template_not_found"}
 
 class SaveRequest(BaseModel):
-    id: str
+    id: str = Field(..., pattern=storage.SAFE_ID_PATTERN)
     width: int
     height: int
     difficulty: str
