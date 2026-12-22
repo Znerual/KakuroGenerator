@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 from sqlalchemy.orm import Session
-from sqlalchemy import func, select, update, desc, case, cast, Float
+from sqlalchemy import func, select, update, desc, case, cast, Float, or_
 import os
 import sys
 import webbrowser
@@ -36,6 +36,7 @@ from kakuro.analytics import log_interaction
 from kakuro.routes.auth_routes import router as auth_router, limiter
 from kakuro.routes.admin_routes import router as admin_router
 from kakuro.generator_service import generator_service
+from kakuro.verification import SERVER_GENERATED, is_server_generated, solves_puzzle
 import kakuro.config as config
 from kakuro.performance import Timer, log_system_performance, record_metric
 import kakuro.performance as performance
@@ -234,6 +235,14 @@ def startup_event():
                 conn.execute(text("ALTER TABLE puzzle_templates ADD COLUMN difficulty_score FLOAT DEFAULT 0.0"))
                 conn.execute(text("ALTER TABLE puzzle_templates ADD COLUMN difficulty_data JSON DEFAULT '{}'"))
 
+        if "score_records" in table_names:
+            columns = [c["name"] for c in inspector.get_columns("score_records")]
+            if "template_id" not in columns:
+                logger.info("Migrating database: Adding template_id to score_records table")
+                conn.execute(text("ALTER TABLE score_records ADD COLUMN template_id TEXT"))
+                conn.execute(text("UPDATE score_records SET template_id = "
+                                  "(SELECT template_id FROM puzzles WHERE puzzles.id = score_records.puzzle_id)"))
+
         # Create score_records table if it doesn't exist
         if "score_records" not in table_names:
             logger.info("Migrating database: Creating score_records table")
@@ -242,6 +251,7 @@ def startup_event():
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     user_id TEXT NOT NULL,
                     puzzle_id TEXT NOT NULL,
+                    template_id TEXT,
                     points INTEGER NOT NULL,
                     difficulty TEXT NOT NULL,
                     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -527,6 +537,20 @@ def save_puzzle_endpoint(
         db.commit()
         return {"status": "success", "saved": "feedback_only"}
 
+    # Difficulty and solved state are decided here; see kakuro/verification.py.
+    template_id = existing.template_id if existing else request.template_id
+    template = db.get(PuzzleTemplate, template_id) if template_id else None
+    if not is_server_generated(template):
+        template = None  # unknown to the server: saved, but never scored
+    if template:
+        difficulty = template.difficulty
+    else:
+        difficulty = existing.difficulty if existing else request.difficulty
+    status = request.status
+    if status == "solved" and not (existing and existing.status == "solved") and not solves_puzzle(
+            template.grid if template else request.grid, request.userGrid):
+        status = (existing.status if existing else None) or "started"
+
     with Timer(db, "puzzle_save_duration_ms", user=current_user):
         if current_user:
             # Database storage for authenticated users
@@ -540,7 +564,8 @@ def save_puzzle_endpoint(
                 previous_status = puzzle.status
                 puzzle.grid = request.grid
                 puzzle.user_grid = request.userGrid
-                puzzle.status = request.status
+                puzzle.status = status
+                puzzle.difficulty = difficulty
                 puzzle.row_notes = request.rowNotes
                 puzzle.col_notes = request.colNotes
                 puzzle.cell_notes = request.cellNotes
@@ -549,11 +574,11 @@ def save_puzzle_endpoint(
                 puzzle.difficulty_vote = request.difficultyVote
                 puzzle.user_comment = request.userComment
 
-                is_new_solve = (request.status == "solved" and previous_status != "solved")
+                is_new_solve = (status == "solved" and previous_status != "solved")
                 
             else:
                 # Create new
-                is_new_solve = (request.status == "solved")  # New puzzle marked as solved
+                is_new_solve = (status == "solved")  # New puzzle already solved
                 previous_status = None
                 
                 puzzle = Puzzle(
@@ -561,10 +586,10 @@ def save_puzzle_endpoint(
                     user_id=current_user.id,
                     width=request.width,
                     height=request.height,
-                    difficulty=request.difficulty,
+                    difficulty=difficulty,
                     grid=request.grid,
                     user_grid=request.userGrid,
-                    status=request.status,
+                    status=status,
                     row_notes=request.rowNotes,
                     col_notes=request.colNotes,
                     cell_notes=request.cellNotes,
@@ -578,13 +603,13 @@ def save_puzzle_endpoint(
 
                 # If no template_id was provided (legacy/standalone gen), we should arguably create one
                 # so this puzzle becomes shareable.
-                if not request.template_id and request.status != 'started':
+                if not request.template_id and status != 'started':
                     # Only "publish" if they've made progress or solved it, to avoid spamming templates with abandoned starts?
                     # For now, let's auto-create a template if missing, so it can be shared.
                     new_template = PuzzleTemplate(
                         width=request.width,
                         height=request.height,
-                        difficulty=request.difficulty,
+                        difficulty=difficulty,
                         grid=request.grid,
                         difficulty_score=0.0,
                         difficulty_data={}
@@ -595,10 +620,12 @@ def save_puzzle_endpoint(
                 
                 db.add(puzzle)
             
-            # Points are awarded once per puzzle, also if its status is reset and solved again
-            if is_new_solve and db.query(ScoreRecord.id).filter(
+            # Only puzzles generated by the server score, once per user and template, also
+            # if the status is reset or the puzzle is deleted and saved under a new id.
+            if is_new_solve and (template is None or db.query(ScoreRecord.id).filter(
                     ScoreRecord.user_id == current_user.id,
-                    ScoreRecord.puzzle_id == puzzle.id).first():
+                    or_(ScoreRecord.puzzle_id == puzzle.id,
+                        ScoreRecord.template_id == template.id)).first()):
                 is_new_solve = False
 
             if is_new_solve:
@@ -616,6 +643,7 @@ def save_puzzle_endpoint(
                 score_record = ScoreRecord(
                     user_id=current_user.id,
                     puzzle_id=puzzle.id,
+                    template_id=template.id,
                     points=points,
                     difficulty=puzzle.difficulty
                 )
@@ -634,7 +662,8 @@ def save_puzzle_endpoint(
                  # Optional: Save their grid too?
                  existing_puzzle.grid = request.grid 
                  existing_puzzle.user_grid = request.userGrid
-                 existing_puzzle.status = request.status
+                 existing_puzzle.status = status
+                 existing_puzzle.difficulty = difficulty
                  
                  db.commit()
             else:
@@ -647,10 +676,10 @@ def save_puzzle_endpoint(
                     user_id=None, # Assign to Anonymous
                     width=request.width,
                     height=request.height,
-                    difficulty=request.difficulty,
+                    difficulty=difficulty,
                     grid=request.grid,
                     user_grid=request.userGrid,
-                    status=request.status,
+                    status=status,
                     row_notes=request.rowNotes,
                     col_notes=request.colNotes,
                     cell_notes=request.cellNotes,
@@ -663,11 +692,11 @@ def save_puzzle_endpoint(
                 )
                 
                  # Auto-create template if missing (same logic as above)
-                if not request.template_id and request.status != 'started':
+                if not request.template_id and status != 'started':
                     new_template = PuzzleTemplate(
                         width=request.width,
                         height=request.height,
-                        difficulty=request.difficulty,
+                        difficulty=difficulty,
                         grid=request.grid,
                         difficulty_score=0.0,
                         difficulty_data={}
@@ -681,6 +710,7 @@ def save_puzzle_endpoint(
 
             # STILL save to file storage as backup/legacy
             data = request.model_dump()
+            data.update(status=status, difficulty=difficulty)
             if not data.get("timestamp"):
                 data["timestamp"] = datetime.datetime.now().isoformat()
             storage.save_puzzle(request.id, data)
@@ -836,6 +866,7 @@ def fetch_new_puzzles_from_pool(db: Session, current_user: Optional[User], diffi
     # query pool
     query = db.query(PuzzleTemplate).filter(
         PuzzleTemplate.difficulty == difficulty,
+        SERVER_GENERATED,
         # Filter out low-quality puzzles (high skip ratio)
         # Only apply when times_used >= MIN_USES_FOR_QUALITY
         ~(

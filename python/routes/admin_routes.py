@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 from kakuro.database import get_db
 from kakuro.models import User, Puzzle, PuzzleTemplate, PuzzleInteraction, PerformanceMetric, AuthLog
+from kakuro.verification import SERVER_GENERATED
 from kakuro.auth import get_admin_user
 import kakuro.performance as performance
 from kakuro.generator_service import generator_service
@@ -172,7 +173,7 @@ async def get_solving_behavior(
     
     # Join with Puzzle to get difficulty and status
     solve_times = db.query(
-        Puzzle.difficulty,
+        PuzzleTemplate.difficulty,
         func.avg(
             func.strftime('%s', puzzle_time_ranges.c.last_interaction) - 
             func.strftime('%s', puzzle_time_ranges.c.first_interaction)
@@ -181,26 +182,29 @@ async def get_solving_behavior(
         func.avg(puzzle_time_ranges.c.total_moves).label("avg_moves")
     ).join(
         puzzle_time_ranges, Puzzle.id == puzzle_time_ranges.c.puzzle_id
-    ).filter(
+    ).join(PuzzleTemplate, Puzzle.template_id == PuzzleTemplate.id).filter(
+        SERVER_GENERATED,
         Puzzle.status == "solved",
         # Ensure we have at least 2 interactions (start and end)
         puzzle_time_ranges.c.total_moves >= 2,
         # Ensure last interaction is after first (prevents negative times)
         puzzle_time_ranges.c.last_interaction > puzzle_time_ranges.c.first_interaction
-    ).group_by(Puzzle.difficulty).all()
+    ).group_by(PuzzleTemplate.difficulty).all()
     
     # Move speed (duration_ms between interactions)
     # Filter for INPUT actions
     # Move speed (duration_ms between interactions)
     move_speeds = db.query(
-        Puzzle.difficulty,
+        PuzzleTemplate.difficulty,
         func.avg(PuzzleInteraction.duration_ms).label("avg_move_ms"),
         func.count(PuzzleInteraction.id).label("sample_count")
-    ).join(Puzzle, PuzzleInteraction.puzzle_id == Puzzle.id).filter(
+    ).join(Puzzle, PuzzleInteraction.puzzle_id == Puzzle.id
+    ).join(PuzzleTemplate, Puzzle.template_id == PuzzleTemplate.id).filter(
+        SERVER_GENERATED,
         PuzzleInteraction.action_type == "INPUT",
         PuzzleInteraction.duration_ms > 0,
         PuzzleInteraction.duration_ms < 300000  # Filter out outliers > 5 minutes (likely pauses)
-    ).group_by(Puzzle.difficulty).all()
+    ).group_by(PuzzleTemplate.difficulty).all()
 
     fill_bucket_expr = cast(PuzzleInteraction.fill_count / 2, Integer)
     

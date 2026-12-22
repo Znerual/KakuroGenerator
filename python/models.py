@@ -311,6 +311,8 @@ class ScoreRecord(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     user_id = Column(String, ForeignKey("users.id"), nullable=False, index=True)
     puzzle_id = Column(String, ForeignKey("puzzles.id"), nullable=False, index=True)
+    # Kept here as well, because the puzzle row can be deleted by its owner
+    template_id = Column(String, nullable=True)
     points = Column(Integer, nullable=False)
     difficulty = Column(String, nullable=False)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), index=True)

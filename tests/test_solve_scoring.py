@@ -1,18 +1,17 @@
 import uuid
 
-import pytest
-
 from kakuro.models import PuzzleTemplate, ScoreRecord
 from tests.test_security_ownership import payload
+from tests.test_server_verification import add_template, body
 
 
-@pytest.mark.parametrize("template_id", [None, "some-template"])
-def test_first_solve_of_logged_in_user_counts_once(client, db, make_user, login, template_id):
+def test_first_solve_of_logged_in_user_counts_once(client, db, make_user, login):
     user = make_user()
     headers, _ = login(user)
+    template_id = add_template(db).id
     pid = str(uuid.uuid4())
     for status in ("solved", "started", "solved"):
-        res = client.post("/save", json=payload(pid, status=status, template_id=template_id), headers=headers)
+        res = client.post("/save", json=body(template_id, pid, status=status), headers=headers)
         assert res.status_code == 200, res.text
     db.refresh(user)
     assert (user.kakuros_solved, user.total_score) == (1, 25)

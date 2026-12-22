@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func
 from .database import SessionLocal
 from .models import PuzzleTemplate, DifficultyStat
+from .verification import SERVER_GENERATED
 from .kakuro_wrapper import KakuroBoard, CSPSolver, KakuroDifficultyEstimator, generate_kakuro
 
 logger = logging.getLogger("kakuro_generator")
@@ -236,6 +237,7 @@ class GeneratorService:
                 # Count 'fresh' templates (times_used below threshold)
                 fresh_count = db.query(PuzzleTemplate).filter(
                     PuzzleTemplate.difficulty == difficulty,
+                    SERVER_GENERATED,
                     PuzzleTemplate.times_used < threshold
                 ).count()
 
