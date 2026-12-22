@@ -5,7 +5,9 @@ Manages secrets, OAuth credentials, and application settings.
 
 import os
 import secrets
+import sys
 from typing import Optional
+from urllib.parse import urlparse
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -14,8 +16,27 @@ load_dotenv()
 DEBUG = os.getenv("DEBUG", "False").lower() == "true"
 
 # JWT Configuration
-# In production, set JWT_SECRET_KEY environment variable
-JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", secrets.token_urlsafe(32))
+def _load_jwt_secret() -> str:
+    """
+    JWT_SECRET_KEY is required in production. For local development (DEBUG=true or
+    APP_HOST on localhost) and in the packaged executable a random key is generated per start and put into the
+    environment, so that every importer and reload worker sees the same one.
+    """
+    secret = os.getenv("JWT_SECRET_KEY")
+    if secret:
+        return secret
+    host = urlparse(os.getenv("APP_HOST", "")).hostname
+    # The packaged desktop executable is a local, single-machine installation
+    if not (DEBUG or getattr(sys, "frozen", False) or host in ("localhost", "127.0.0.1", "::1")):
+        raise RuntimeError(
+            "JWT_SECRET_KEY is not set. Set it in the environment or .env, "
+            "or set DEBUG=true for local development."
+        )
+    os.environ["JWT_SECRET_KEY"] = secrets.token_urlsafe(32)
+    return os.environ["JWT_SECRET_KEY"]
+
+
+JWT_SECRET_KEY = _load_jwt_secret()
 JWT_ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 30
 REFRESH_TOKEN_EXPIRE_DAYS = 7

@@ -26,7 +26,7 @@ def check_config():
     
     # Try importing config
     try:
-        import python.config as config
+        import kakuro.config as config
         print(f"\n2. Python Config Module:")
         print(f"   is_resend_configured(): {config.is_resend_configured()}")
         print(f"   RESEND_API_KEY: {'✓ Set' if config.RESEND_API_KEY else '✗ NOT SET'}")
@@ -39,7 +39,7 @@ def check_config():
     
     # Try importing email service
     try:
-        from python.email_service import send_verification_email
+        from kakuro.email_service import send_verification_email
         print(f"\n3. Email Service Module: ✓ Loaded")
     except Exception as e:
         print(f"\n3. Email Service Module: ✗ FAILED TO LOAD")
@@ -48,7 +48,7 @@ def check_config():
     
     # Try importing auth module
     try:
-        from python.auth import generate_verification_code
+        from kakuro.auth import generate_verification_code
         test_code = generate_verification_code()
         print(f"\n4. Auth Module: ✓ Loaded")
         print(f"   Test code generated: {test_code}")

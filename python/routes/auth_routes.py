@@ -15,9 +15,9 @@ import secrets
 import uuid
 from datetime import datetime, timezone, timedelta
 
-from python.database import get_db
-from python.models import User
-from python.auth import (
+from kakuro.database import get_db
+from kakuro.models import User
+from kakuro.auth import (
     hash_password,
     verify_password,
     create_access_token,
@@ -32,20 +32,20 @@ from python.auth import (
     password_fingerprint,
     session_id_from_token,
 )
-from python.oauth import (
+from kakuro.oauth import (
     get_oauth_authorize_redirect,
     get_google_user_info,
     get_facebook_user_info,
     get_apple_user_info
 )
-from python.email_service import (
+from kakuro.email_service import (
     send_verification_email,
     send_password_reset_email,
     send_welcome_email
 )
-from python.analytics import start_user_session, end_user_session, end_all_user_sessions
-from python.performance import log_auth_attempt, Timer
-import python.config as config
+from kakuro.analytics import start_user_session, end_user_session, end_all_user_sessions
+from kakuro.performance import log_auth_attempt, Timer
+import kakuro.config as config
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
 
@@ -256,7 +256,7 @@ async def refresh_access_token(request: RefreshTokenRequest, db: Session = Depen
     """
     Refresh access token using refresh token.
     """
-    from python.auth import decode_token
+    from kakuro.auth import decode_token
     
     # Decode refresh token
     payload = decode_token(request.refresh_token, expected_type="refresh")

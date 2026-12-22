@@ -161,7 +161,7 @@ async def performance_middleware(request: Request, call_next):
 
 def system_monitor_task():
     """Background task to log system metrics every 60 seconds."""
-    from python.database import SessionLocal
+    from kakuro.database import SessionLocal
     while True:
         try:
             log_system_performance(SessionLocal)
@@ -177,7 +177,7 @@ def startup_event():
     
     # Manual migration: check if template_id exists in puzzles
     from sqlalchemy import inspect, text
-    from python.database import engine
+    from kakuro.database import engine
     
     inspector = inspect(engine)
     table_names = inspector.get_table_names()
@@ -876,7 +876,7 @@ def fetch_new_puzzles_from_pool(db: Session, current_user: Optional[User], diffi
         logger.info(f"Pool exhausted (needed {needed}), generating fallback...")
         # Need to import KakuroBoard/CSPSolver here if not available globally or use wrapper
         # The file has imports at top: from kakuro import KakuroBoard, CSPSolver
-        # But wait, lines 654 inside get_puzzle_feed had: from python.kakuro_wrapper import ...
+        # But wait, lines 654 inside get_puzzle_feed had: from kakuro.kakuro_wrapper import ...
         # I should check if I need that specific wrapper or the one imported at top.
         # Top level says: from kakuro import KakuroBoard, CSPSolver
         # Let's use the top level ones.
@@ -1022,7 +1022,7 @@ def get_monthly_leaderboard(db: Session = Depends(get_db)):
     start_of_month = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     
     from sqlalchemy import func
-    from python.models import ScoreRecord
+    from kakuro.models import ScoreRecord
     
     # Query to sum points per user for the current month
     monthly_scores = db.query(
