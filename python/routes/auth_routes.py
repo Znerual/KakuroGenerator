@@ -28,6 +28,9 @@ from python.auth import (
     get_current_user,
     get_current_user_and_session,
     get_required_user,
+    is_session_active,
+    password_fingerprint,
+    session_id_from_token,
 )
 from python.oauth import (
     get_oauth_authorize_redirect,
@@ -40,7 +43,7 @@ from python.email_service import (
     send_password_reset_email,
     send_welcome_email
 )
-from python.analytics import start_user_session, end_user_session
+from python.analytics import start_user_session, end_user_session, end_all_user_sessions
 from python.performance import log_auth_attempt, Timer
 import python.config as config
 
@@ -231,15 +234,19 @@ async def login(login_data: LoginRequest, request: Request, db: Session = Depend
 
 @router.post("/logout", response_model=MessageResponse)
 async def logout(
-    auth_data: tuple[Optional[User], Optional[str]] = Depends(get_current_user_and_session),
+    request: Request,
     db: Session = Depends(get_db)
 ):
     """
     Logs out the user by marking the session as ended in the database.
+    This revokes the session's access and refresh tokens. An expired but genuine
+    token is accepted here, so that logging out never needs a refresh first.
     """
-    user, session_id = auth_data
-    if session_id:
-        end_user_session(db, session_id)
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    if scheme.lower() == "bearer" and token:
+        session_id = session_id_from_token(token)
+        if session_id:
+            end_user_session(db, session_id)
     
     return {"message": "Logged out successfully"}
 
@@ -266,6 +273,12 @@ async def refresh_access_token(request: RefreshTokenRequest, db: Session = Depen
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid token payload"
+        )
+
+    if not is_session_active(db, user_id, session_id):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session has ended"
         )
     
     # Find user
@@ -447,7 +460,7 @@ async def forgot_password(request_data: ForgotPasswordRequest, request: Request,
         return {"message": "If an account exists with this email, a password reset link has been sent."}
     
     # Send password reset email
-    reset_token = create_password_reset_token(user.id, user.email)
+    reset_token = create_password_reset_token(user.id, user.email, user.password_hash)
     if config.is_resend_configured():
         background_tasks.add_task(send_password_reset_email, user.email, reset_token, user.full_name or user.username)
         log_auth_attempt(db, request_data.email, "FORGOT_PASSWORD", "SUCCESS", request, reason="Password reset email sent")
@@ -483,8 +496,16 @@ async def reset_password(request_data: ResetPasswordRequest, request: Request, d
             detail="User not found or cannot reset password"
         )
     
-    # Update password
+    # A token is only valid for the password it was issued for
+    if token_data["pwh"] != password_fingerprint(user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired reset token"
+        )
+
+    # Update password and end all existing sessions
     user.password_hash = hash_password(request_data.new_password)
+    end_all_user_sessions(db, user.id)
     db.commit()
     
     log_auth_attempt(db, user.email, "RESET_PASSWORD", "SUCCESS", request, reason="Password reset successful")
@@ -591,6 +612,7 @@ async def handle_oauth_user(user_info: dict, db: Session, request: Request) -> A
                 user.password_hash = None
                 user.verification_code = None
                 user.verification_code_expires_at = None
+                end_all_user_sessions(db, user.id)
             # Link OAuth account to existing user
             user.oauth_provider = provider
             user.oauth_id = oauth_id

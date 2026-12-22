@@ -11,8 +11,9 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 
 from .database import get_db
-from .models import User
+from .models import User, UserSession
 import kakuro.config as config
+import hashlib
 import secrets
 import string
 import logging
@@ -110,7 +111,12 @@ def create_email_verification_token(user_id: str, email: str) -> str:
     return jwt.encode(payload, config.JWT_SECRET_KEY, algorithm=config.JWT_ALGORITHM)
 
 
-def create_password_reset_token(user_id: str, email: str) -> str:
+def password_fingerprint(password_hash: str) -> str:
+    """Changes whenever the password changes, which makes reset tokens single-use."""
+    return hashlib.sha256(password_hash.encode()).hexdigest()[:16]
+
+
+def create_password_reset_token(user_id: str, email: str, password_hash: str) -> str:
     """
     Create a JWT token for password reset.
     
@@ -125,6 +131,7 @@ def create_password_reset_token(user_id: str, email: str) -> str:
     payload = {
         "sub": user_id,
         "email": email,
+        "pwh": password_fingerprint(password_hash),
         "exp": expire,
         "type": "password_reset"
     }
@@ -154,6 +161,16 @@ def decode_token(token: str, expected_type: Optional[str] = None) -> Optional[di
         return None
 
 
+def session_id_from_token(token: str) -> Optional[str]:
+    """Session id of a token with a valid signature, expired or not. For logout only."""
+    try:
+        payload = jwt.decode(token, config.JWT_SECRET_KEY, algorithms=[config.JWT_ALGORITHM],
+                             options={"verify_exp": False})
+    except JWTError:
+        return None
+    return payload.get("sid")
+
+
 def verify_email_token(token: str) -> Optional[dict]:
     """
     Verify an email verification token.
@@ -175,15 +192,27 @@ def verify_password_reset_token(token: str) -> Optional[dict]:
     Verify a password reset token.
     
     Returns:
-        Dictionary with 'user_id' and 'email' if valid, None otherwise
+        Dictionary with 'user_id', 'email' and 'pwh' if valid, None otherwise
     """
     payload = decode_token(token, expected_type="password_reset")
     if payload:
         return {
             "user_id": payload.get("sub"),
-            "email": payload.get("email")
+            "email": payload.get("email"),
+            "pwh": payload.get("pwh")
         }
     return None
+
+def is_session_active(db: Session, user_id: str, session_id: Optional[str]) -> bool:
+    """True if the login session exists, belongs to the user and was not logged out."""
+    if not session_id:
+        return False
+    return db.query(UserSession.id).filter(
+        UserSession.id == session_id,
+        UserSession.user_id == user_id,
+        UserSession.logout_at.is_(None)
+    ).first() is not None
+
 
 def get_current_user_and_session(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
@@ -198,15 +227,15 @@ def get_current_user_and_session(
         logger.info("DEBUG AUTH: No credentials provided")
         return None, None
     
-    payload = decode_token(credentials.credentials)
+    payload = decode_token(credentials.credentials, expected_type="access")
     if not payload:
-        logger.info(f"DEBUG AUTH: Token decoding failed for: {credentials.credentials[:10]}...")
+        logger.info("DEBUG AUTH: Token decoding failed")
         return None, None
     
     user_id = payload.get("sub")
     session_id = payload.get("sid") # Extract Session ID
     
-    if not user_id:
+    if not user_id or not is_session_active(db, user_id, session_id):
         return None, None
     
     user = db.query(User).filter(User.id == user_id).first()
@@ -255,7 +284,7 @@ def get_required_user(
     
     Use this for protected endpoints that require authentication.
     """
-    payload = decode_token(credentials.credentials)
+    payload = decode_token(credentials.credentials, expected_type="access")
     if not payload:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -271,6 +300,13 @@ def get_required_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
     
+    if not is_session_active(db, user_id, payload.get("sid")):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session has ended",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(

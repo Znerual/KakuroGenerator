@@ -3039,6 +3039,10 @@ async function handleResetPassword() {
 }
 
 function handleLogout() {
+    if (state.accessToken) {
+        fetch('/auth/logout', { method: 'POST', headers: getAuthHeaders() })
+            .catch(e => console.error('Logout request failed:', e));
+    }
     state.user = null;
     state.accessToken = null;
     state.refreshToken = null;

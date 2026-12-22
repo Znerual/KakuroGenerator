@@ -55,6 +55,13 @@ def end_user_session(db: Session, session_id: str):
         session.last_activity_at = datetime.now(timezone.utc)
         db.commit()
 
+def end_all_user_sessions(db: Session, user_id: str):
+    """Revokes every open session of a user (does not commit)."""
+    db.query(UserSession).filter(
+        UserSession.user_id == user_id,
+        UserSession.logout_at.is_(None)
+    ).update({UserSession.logout_at: datetime.now(timezone.utc)}, synchronize_session=False)
+
 def log_interaction(
     db: Session, 
     user_id: Optional[str], 
