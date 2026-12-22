@@ -24,8 +24,8 @@ from slowapi.errors import RateLimitExceeded
 
 class BookSettings(BaseModel):
     difficulty: str = "medium"
-    num_puzzles: int = 4
-    puzzles_per_page: int = 1
+    num_puzzles: int = Field(4, ge=1, le=5)
+    puzzles_per_page: int = Field(1, ge=1, le=2)
 
 # Import auth and database modules
 import kakuro.storage as storage
@@ -448,7 +448,8 @@ def skip_puzzle(
         db.commit()
 
         # Log interaction if user is logged in and puzzle_id is available
-        if current_user and request.puzzle_id:
+        if current_user and request.puzzle_id and may_modify(
+                db.query(Puzzle).filter(Puzzle.id == request.puzzle_id).first(), current_user):
              log_interaction(
                 db=db,
                 user_id=current_user.id,
@@ -483,13 +484,43 @@ class SaveRequest(BaseModel):
     timestamp: Optional[str] = None
     template_id: Optional[str] = None
 
+def may_modify(puzzle: Optional[Puzzle], user: Optional[User]) -> bool:
+    """A puzzle with an owner is writable by that owner only. Ownerless (anonymous)
+    puzzles are writable by whoever knows their id."""
+    return puzzle is None or puzzle.user_id is None or (user is not None and puzzle.user_id == user.id)
+
+
+def add_feedback_once(puzzle: Puzzle, request: SaveRequest):
+    """For printed (book) puzzles opened through the QR code by someone else: fill in
+    feedback that is still empty, never overwrite anything."""
+    if not puzzle.rating:
+        puzzle.rating = request.rating
+    if puzzle.difficulty_vote is None and request.rating:
+        puzzle.difficulty_vote = request.difficultyVote
+    if not puzzle.user_comment:
+        puzzle.user_comment = request.userComment
+
+
 @app.post("/save")
 def save_puzzle_endpoint(
     request: SaveRequest,
+    http_request: Request,
     db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(get_current_user)
 ):
     """Save a puzzle. If user is authenticated, associates with their account."""
+    # An expired token must not silently turn into an anonymous save.
+    if not current_user and http_request.headers.get("Authorization"):
+        raise HTTPException(status_code=401, detail="Invalid or expired token")
+
+    existing = db.query(Puzzle).filter(Puzzle.id == request.id).first()
+    if not may_modify(existing, current_user):
+        if not existing.short_id:
+            raise HTTPException(status_code=403, detail="This puzzle belongs to another user")
+        add_feedback_once(existing, request)
+        db.commit()
+        return {"status": "success", "saved": "feedback_only"}
+
     with Timer(db, "puzzle_save_duration_ms", user=current_user):
         if current_user:
             # Database storage for authenticated users
@@ -582,15 +613,7 @@ def save_puzzle_endpoint(
             existing_puzzle = db.query(Puzzle).filter(Puzzle.id == request.id).first()
             
             if existing_puzzle:
-                 # Update ONLY rating/comments/notes for anonymous users on existing puzzles
-                 # We don't want them to overwrite someone else's grid progress if they just stumbled on the ID,
-                 # BUT for the QR code use case, they are "solving" it.
-                 # Let's assume if they have the ID, they can update it.
-                 # Ideally, we should check if existing_puzzle.user_id is ANONYMOUS_USER_ID
-                 # or if we want to allow rating "others" puzzles.
-                 # For now: Update everything to support the QR flow where the puzzle might not belong to them 
-                 # but they are physically holding the paper.
-                 
+                 # Only ownerless puzzles reach this point (see may_modify above).
                  existing_puzzle.rating = request.rating
                  existing_puzzle.difficulty_vote = request.difficultyVote
                  existing_puzzle.user_comment = request.userComment
@@ -661,7 +684,8 @@ def list_saved_puzzles(
         puzzles = db.query(Puzzle).filter(Puzzle.user_id == current_user.id).all()
         return [p.to_dict() for p in puzzles]
     else:
-        return storage.list_puzzles()
+        # There is no way to tell anonymous visitors apart, so none of them gets a list.
+        return []
 
 
 @app.get("/load/{puzzle_id}")
@@ -679,7 +703,12 @@ def load_puzzle_endpoint(
         puzzle = db.query(Puzzle).filter(func.upper(Puzzle.short_id) == puzzle_id.upper()).first()
     
     if puzzle:
-        return puzzle.to_dict()
+        data = puzzle.to_dict()
+        if not may_modify(puzzle, current_user):
+            # Others may play the puzzle, but not read the owner's progress and notes.
+            data.update(userGrid=None, rowNotes=[], colNotes=[], cellNotes={}, notebook="",
+                        rating=0, difficultyVote=None, userComment="", status="started")
+        return data
     
     # Fall back to file storage
     data = storage.load_puzzle(puzzle_id)
@@ -692,23 +721,18 @@ def load_puzzle_endpoint(
 def delete_puzzle_endpoint(
     puzzle_id: str,
     db: Session = Depends(get_db),
-    current_user: Optional[User] = Depends(get_current_user)
+    current_user: User = Depends(get_required_user)
 ):
-    """Delete a puzzle by ID."""
-    if current_user:
-        puzzle = db.query(Puzzle).filter(
-            Puzzle.id == puzzle_id,
-            Puzzle.user_id == current_user.id
-        ).first()
-        if puzzle:
-            db.delete(puzzle)
-            db.commit()
-            return {"status": "success"}
-    
-    # Fall back to file storage
-    if storage.delete_puzzle(puzzle_id):
-        return {"status": "success"}
-    raise HTTPException(status_code=404, detail="Puzzle not found")
+    """Delete one of the current user's puzzles."""
+    puzzle = db.query(Puzzle).filter(
+        Puzzle.id == puzzle_id,
+        Puzzle.user_id == current_user.id
+    ).first()
+    if not puzzle:
+        raise HTTPException(status_code=404, detail="Puzzle not found")
+    db.delete(puzzle)
+    db.commit()
+    return {"status": "success"}
 
 class InteractionLog(BaseModel):
     puzzle_id: str
@@ -736,6 +760,9 @@ def log_user_interaction(
     user_id = user.id if user else None
 
 
+    if not may_modify(db.query(Puzzle).filter(Puzzle.id == log.puzzle_id).first(), user):
+        return {"status": "ignored"}
+
     with Timer(db, "interaction_log_duration_ms", user=user):
         log_interaction(
             db=db,
@@ -758,6 +785,8 @@ def log_batch_interaction(
 
     # Process all logs in a single transaction
     for log in logs:
+        if not may_modify(db.query(Puzzle).filter(Puzzle.id == log.puzzle_id).first(), user):
+            continue
         log_interaction(
             db=db,
             user_id=user_id,

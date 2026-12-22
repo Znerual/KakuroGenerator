@@ -1000,7 +1000,7 @@ async function saveCurrentState(silent = false) {
     };
 
     try {
-        const res = await fetch('/save', {
+        const postSave = () => fetch('/save', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -1008,6 +1008,10 @@ async function saveCurrentState(silent = false) {
             },
             body: JSON.stringify(data)
         });
+        let res = await postSave();
+        if (res.status === 401 && await refreshAccessToken()) {
+            res = await postSave();
+        }
         if (res.ok) {
             if (!silent) showToast("Progress Saved!");
 
