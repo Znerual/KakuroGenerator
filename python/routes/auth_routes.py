@@ -3,7 +3,7 @@ Authentication routes for Kakuro Generator.
 Handles registration, login, OAuth, email verification, and password reset.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status, Request, BackgroundTasks
+from fastapi import APIRouter, Depends, Form, HTTPException, status, Request, BackgroundTasks
 from fastapi.responses import RedirectResponse
 from slowapi import Limiter
 from slowapi.util import get_remote_address
@@ -341,6 +341,9 @@ async def verify_email(
         )
 
     # 5. Success - Mark verified and clear code
+    # A provider login attached without a verified address is not the owner's
+    user.oauth_provider = None
+    user.oauth_id = None
     user.email_verified = True
     user.verification_code = None
     user.verification_code_expires_at = None
@@ -494,7 +497,7 @@ async def oauth_login(provider: str, request: Request):
     """
     Initiate OAuth login flow for Google, Facebook, or Apple.
     """
-    redirect_response = get_oauth_authorize_redirect(provider, request)
+    redirect_response = await get_oauth_authorize_redirect(provider, request)
     if not redirect_response:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -531,13 +534,13 @@ async def facebook_callback(request: Request, db: Session = Depends(get_db)):
 
 @router.post("/apple/callback", response_model=AuthResponse)
 async def apple_callback(
-    id_token: str,
-    code: str,
     request: Request,
+    id_token: str = Form(...),
+    state: str = Form(...),
     db: Session = Depends(get_db)
 ):
-    """Handle Apple Sign In callback."""
-    user_info = await get_apple_user_info(id_token, code)
+    """Handle Apple Sign In callback (Apple sends a form post)."""
+    user_info = await get_apple_user_info(request, id_token, state)
     if not user_info:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -555,6 +558,9 @@ async def handle_oauth_user(user_info: dict, db: Session, request: Request) -> A
     provider = user_info['provider']
     oauth_id = user_info['oauth_id']
     email = user_info['email']
+    email_verified = user_info.get('email_verified', False)
+    if not oauth_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Provider sent no user id")
     
     # Try to find existing user by OAuth ID
     user = db.query(User).filter(
@@ -563,13 +569,32 @@ async def handle_oauth_user(user_info: dict, db: Session, request: Request) -> A
     ).first()
     
     if not user:
+        if not email:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="The provider did not share an email address"
+            )
         # Try to find by email
         user = db.query(User).filter(User.email == email).first()
         if user:
+            # Only an address the provider has verified proves ownership of the account
+            if not email_verified:
+                log_auth_attempt(db, email, f"{provider.upper()}_LOGIN", "FAILURE", request,
+                                 user_id=user.id, reason="Unverified provider email")
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="An account with this email already exists. Please sign in the way you registered."
+                )
+            if not user.email_verified:
+                # Somebody created this account without proving the address:
+                # their password must not keep working.
+                user.password_hash = None
+                user.verification_code = None
+                user.verification_code_expires_at = None
             # Link OAuth account to existing user
             user.oauth_provider = provider
             user.oauth_id = oauth_id
-            user.email_verified = True  # OAuth emails are pre-verified
+            user.email_verified = True
         else:
             # Create new user
             user = User(
@@ -579,7 +604,7 @@ async def handle_oauth_user(user_info: dict, db: Session, request: Request) -> A
                 full_name=user_info.get('name'),
                 oauth_provider=provider,
                 oauth_id=oauth_id,
-                email_verified=True  # OAuth emails are pre-verified
+                email_verified=email_verified
             )
             db.add(user)
     
@@ -594,7 +619,7 @@ async def handle_oauth_user(user_info: dict, db: Session, request: Request) -> A
     db.refresh(user)
 
     # Log successful OAuth login
-    log_auth_attempt(db, email, f"{provider.upper()}_LOGIN", "SUCCESS", request, user_id=user.id)
+    log_auth_attempt(db, user.email, f"{provider.upper()}_LOGIN", "SUCCESS", request, user_id=user.id)
     
     # Generate tokens
     access_token = create_access_token(user.id, session.id)
