@@ -125,7 +125,7 @@ setup(
     cmdclass=dict(build_ext=CMakeBuild),
     zip_safe=False,
     python_requires='>=3.12',
-    packages=['kakuro'],
+    packages=['kakuro', 'kakuro.routes'],
     package_dir={'kakuro': 'python'},
     package_data={'kakuro': ['*.so', '*.pyd', '*.dll']},
 )
