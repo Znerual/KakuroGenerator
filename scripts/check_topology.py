@@ -1,4 +1,4 @@
-from python.kakuro import KakuroBoard, CellType
+from kakuro.kakuro import KakuroBoard, CellType
 import sys
 
 try:

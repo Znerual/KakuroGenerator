@@ -9,8 +9,8 @@ import os
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from python import config
-from python.email_service import send_verification_email, send_password_reset_email, send_welcome_email
+from kakuro import config
+from kakuro.email_service import send_verification_email, send_password_reset_email, send_welcome_email
 
 
 def test_resend_config():

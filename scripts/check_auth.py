@@ -1,12 +1,12 @@
 """
 Test script for authentication endpoints.
-Run with: python test_auth.py
+Needs a running server on BASE_URL. Run with: uv run python scripts/check_auth.py
 """
 
 import httpx
 import json
 
-BASE_URL = "http://localhost:8008"
+BASE_URL = "http://localhost:8000"
 
 
 def test_register():

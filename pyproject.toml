@@ -41,7 +41,7 @@ requires = [
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["kakuro"]
+packages = ["kakuro", "kakuro.routes"]
 
 [tool.setuptools.package-dir]
 # This maps the package "kakuro" to the directory "python"
@@ -55,6 +55,10 @@ before-build = [
   "rm -rf build",
   "rm -rf python/*.so",
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["slow: long-running comparison tests"]
 
 [dependency-groups]
 dev = [
