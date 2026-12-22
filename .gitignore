@@ -21,3 +21,6 @@ generation_result.txt
 python/kakuro_cpp.cp312-win_amd64.pyd
 python/kakuro_cpp.cpython-312-x86_64-linux-gnu.so
 caddy_windows_*
+kakuro_logs/
+python/saved_puzzles/
+test_result.txt

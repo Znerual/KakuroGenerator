@@ -6,9 +6,9 @@ This guide explains how to set up and run the Kakuro Generator with HTTPS enable
 
 ## 🛠️ Prerequisites
 
-1.  **Python 3.8+** installed.
+1.  **Python 3.12+** and **uv** installed; run `uv sync` once.
 2.  **Caddy** installed:
-    - **Windows**: Download [caddy.exe](https://caddyserver.com/download) and place it in the `backend/` folder.
+    - **Windows**: Download [caddy.exe](https://caddyserver.com/download) and place it in the repository root.
     - **Linux**: `sudo apt install caddy`
 3.  **Domain (Production only)**: Ensure your domain (e.g., `kakuro.servegame.com`) points to your IP.
 
@@ -19,7 +19,7 @@ This guide explains how to set up and run the Kakuro Generator with HTTPS enable
 Follow these steps to test the HTTPS setup locally on your machine.
 
 ### 1. Configure the Caddyfile
-Open `backend/Caddyfile` and ensure the local block is uncommented:
+Open `Caddyfile` and ensure the local block is uncommented:
 ```caddy
 localhost:8008 {
     reverse_proxy localhost:8000
@@ -27,17 +27,18 @@ localhost:8008 {
 ```
 
 ### 2. Start the Backend
-Open a terminal in the `backend/` folder:
+Open a terminal in the repository root:
 ```cmd
 # Set the host for OAuth/Links
 set APP_HOST=https://localhost:8008
+set DEBUG=true
 
 # Start the server (FastAPI)
 uv run main.py
 ```
 
 ### 3. Start Caddy
-Open a **second** terminal in the `backend/` folder:
+Open a **second** terminal in the repository root:
 ```cmd
 caddy run
 ```
@@ -54,7 +55,7 @@ Go to **`https://localhost:8008`**.
 Follow these steps for the final deployment on your Pi.
 
 ### 1. Configure the Caddyfile
-Open `backend/Caddyfile` and set it for production:
+Open `Caddyfile` and set it for production:
 ```caddy
 kakuro.servegame.com {
     reverse_proxy localhost:8000
@@ -62,13 +63,16 @@ kakuro.servegame.com {
 ```
 
 ### 2. Set Environment Variables
-It is recommended to use a `.env` file in the `backend/` directory:
+It is recommended to use a `.env` file in the repository root:
 ```bash
 APP_HOST=https://kakuro.servegame.com
+# Required, the server refuses to start without it. Generate one with:
+# python3 -c "import secrets; print(secrets.token_urlsafe(48))"
+JWT_SECRET_KEY=
 ```
 
 ### 3. Start the Backend
-Run the server using `uv` (or your preferred manager) in the `backend/` folder:
+Run the server using `uv` (or your preferred manager) in the repository root:
 ```bash
 export APP_HOST=https://kakuro.servegame.com
 uv run main.py

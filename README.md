@@ -1,6 +1,6 @@
 # Kakuro Puzzle Generator & Solver
 
-A robust, full-stack Kakuro puzzle platform featuring a sophisticated procedural generation engine and an interactive web-based interface. This tool provides puzzles of varying difficulties, guaranteed uniqueness (optional), and a local library for saving progress.
+A robust, full-stack Kakuro puzzle platform featuring a sophisticated procedural generation engine and an interactive web-based interface. This tool provides puzzles of varying difficulties, a uniqueness check, and a library for saving progress (login required).
 
 ---
 
@@ -8,66 +8,82 @@ A robust, full-stack Kakuro puzzle platform featuring a sophisticated procedural
 
 ### Prerequisites
 
-- **Python 3.8+**
-- **pip** (Python package manager)
+- **Python 3.12+**
+- [**uv**](https://docs.astral.sh/uv/)
+- A C++17 compiler (for the accelerated generator)
 
 ### Installation
 
-1.  **Clone the repository**:
-    ```bash
-    git clone https://github.com/your-username/KakuroGenerator.git
-    cd KakuroGenerator/backend
-    ```
+```bash
+git clone https://github.com/Znerual/KakuroGenerator.git
+cd KakuroGenerator
+uv sync
+```
 
-2.  **Create a virtual environment (optional but recommended)**:
-    ```bash
-    python -m venv .venv
-    # On Windows:
-    .venv\Scripts\activate
-    # On macOS/Linux:
-    source .venv/bin/activate
-    ```
-
-3.  **Install dependencies**:
-    ```bash
-    pip install -r requirements.txt
-    ```
+`uv sync` also builds the C++ extension (CMake is fetched as a build dependency) and places it in `python/`.
 
 ### Running the Tool
 
-#### 1. As an Executable (Recommended for users)
-If you have a pre-built executable:
-- Simply run `KakuroGenerator.exe`.
-- The application will be available at `http://localhost:8000`.
+#### 1. As an Executable
+If you have a pre-built executable, run it (`KakuroGenerator.exe` on Windows). The application is served at `http://localhost:8000`.
 
 #### 2. From Source (Development)
-1.  **Start the Backend Server**:
-    From the `backend` directory, run:
-    ```bash
-    python main.py
-    ```
-    The server will start on `http://localhost:8008`.
+From the repository root:
 
-2.  **Access the Application**:
-    Open your web browser and navigate to `http://localhost:8008`.
+```bash
+DEBUG=true APP_HOST=http://localhost:8000 uv run python main.py
+```
+
+The server listens on `http://localhost:8000`. Port 8008 is only used by the local HTTPS proxy described in [RUNNING.md](RUNNING.md).
+
+### Configuration
+
+Environment variables, or a `.env` file in the repository root:
+
+| Variable | Meaning |
+|---|---|
+| `JWT_SECRET_KEY` | Signs login tokens. **Required in production**: without it the server only starts with `DEBUG=true`, with `APP_HOST` on localhost, or as packaged executable. |
+| `APP_HOST` | Public URL, used in links and OAuth redirects. |
+| `DEBUG` | `true` for local development (open CORS, verification codes printed). |
+| `DATABASE_URL` | Default `sqlite:///./kakuro.db`. |
+| `RESEND_API_KEY`, `RESEND_FROM_EMAIL` | E-mail delivery. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `FACEBOOK_CLIENT_ID`, `FACEBOOK_CLIENT_SECRET`, `APPLE_CLIENT_ID`, `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` | OAuth providers. |
+
+---
+
+## Tests
+
+```bash
+uv run pytest
+```
+
+The tests use a temporary database and need no running server. The frontend escaping tests need `node` and are skipped without it.
+The scripts in `scripts/` are manual checks: `check_api.py` and `check_auth.py` need a running server, `check_mail.py` sends real e-mail.
 
 ---
 
 ## Recompile Extensions
 
-if you want to recompile the extensions, run:
+After changing the C++ sources:
+
 ```bash
-uv run python setup.py build_ext --inplace
+uv sync --reinstall-package kakuro
+```
+
+`setup.py` can also be called directly; CMake is not part of the runtime environment, so either have it installed or add it:
+
+```bash
+uv run --with cmake python setup.py build_ext --inplace
 ```
 
 ## Build wheel
 
-if you want to build a wheel, run:
 ```bash
-uv run python setup.py bdist_wheel
+uv run --with cmake python setup.py bdist_wheel
 ```
 
-and for all python versions and different platforms, use 
+For all Python versions and platforms (needs Docker):
+
 ```bash
 uv run cibuildwheel --platform linux
 ```
@@ -76,10 +92,10 @@ uv run cibuildwheel --platform linux
 
 If you want to create a standalone `.exe` for distribution:
 
-1.  **Ensure you are in the `backend` directory**.
+1.  **Start in the repository root**.
 2.  **Run the packaging script**:
     ```bash
-    python package_app.py
+    uv run python package_app.py
     ```
     This script will:
     - Install `PyInstaller` if it's missing.
@@ -93,11 +109,11 @@ If you want to create a standalone `.exe` for distribution:
 
 ## 🧩 Features
 
-- **Procedural Generation**: Every puzzle is unique, generated using a combination of topological randomization and constraint satisfaction.
+- **Procedural Generation**: Puzzles are generated using a combination of topological randomization and constraint satisfaction.
 - **Variable Difficulty**: Choose from `Very Easy`, `Easy`, `Medium`, and `Hard`, affecting grid size and clue complexity.
 - **Interactive Board**: Number input, arrow key navigation, and real-time error checking.
 - **Check Functionality**: Validate your solution against the generated answer key.
-- **Puzzle Library**: Save your progress locally and resume later. Includes a thumbnail preview of saved puzzles.
+- **Puzzle Library**: Logged-in users can save their progress and resume later. Includes a thumbnail preview of saved puzzles.
 - **Marginal Notes**: Specialized fields for row and column annotations to help solve complex puzzles.
 
 ---
@@ -122,20 +138,21 @@ Once the topology is set, the grid is filled using a custom CSP solver:
     - **Arithmetic Summary**: Once a sector is fully filled, the sum must match the pre-calculated clue.
 
 ### 3. Iterative Uniqueness Refinement (Advanced)
-If the "Guarantee Uniqueness" option is used, the generator performs a secondary verification:
+The generator then verifies the puzzle (the search is bounded by a node limit, so uniqueness is checked but not proven):
 - It attempts to find a *different* solution to the generated clues.
 - If an alternate solution is found, the tool **tightens constraints** by splitting long sectors or adding strategically placed blocks at intersections.
-- The process repeats until a unique solution is guaranteed or the retry limit is reached.
+- The process repeats until no second solution is found or the retry limit is reached.
 
 ---
 
 ## 📂 Project Structure
 
-- `backend/main.py`: FastAPI application and API endpoints.
-- `backend/kakuro.py`: Core logic for `KakuroBoard` and topology generation.
-- `backend/solver.py`: CSP Solver and uniqueness verification logic.
-- `backend/storage.py`: Local file-based storage for puzzles.
-- `backend/static/`: Frontend assets (HTML, CSS, JS).
+- `main.py`: FastAPI application and API endpoints.
+- `python/`: the `kakuro` package (accounts, database, routes, storage, pure-Python generator).
+- `python/kakuro.py`, `python/solver.py`: topology generation and CSP solver (fallback without C++).
+- `cpp/`: C++ generator and its Python bindings.
+- `static/`: frontend assets (HTML, CSS, JS).
+- `tests/`, `scripts/`: automated tests and manual checks.
 
 ---
 
